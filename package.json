@@ -4,9 +4,12 @@
   "description": "ScenesBeats App",
   "scripts": {
     "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"cd laravel-api && php artisan serve --port=8000\"",
-    "install:all": "npm install && npm install --prefix server && npm install --prefix client && cd laravel-api && composer install"
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client && cd laravel-api && composer install",
+    "deploy": "wrangler deploy",
+    "preview": "wrangler dev"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "wrangler": "^4.114.0"
   }
 }
