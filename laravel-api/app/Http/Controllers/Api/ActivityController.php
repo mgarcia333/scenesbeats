@@ -27,13 +27,12 @@ class ActivityController extends Controller
      */
     public function store(Request $request)
     {
-        $request->validate([
-            'user_id' => 'required|exists:users,id',
+        $validated = $request->validate([
             'type' => 'required|string',
             'data' => 'nullable|array'
         ]);
 
-        $activity = Activity::create($request->all());
+        $activity = Activity::create($validated + ['user_id' => $request->user()->id]);
         return response()->json($activity, 201);
     }
 }

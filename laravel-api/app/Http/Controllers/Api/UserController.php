@@ -14,12 +14,7 @@ class UserController extends Controller
      */
     public function suggestions(Request $request)
     {
-        $userId = $request->query('user_id');
-
-        // If no valid numeric user_id, return empty list to avoid suggesting the current user to themselves
-        if (!$userId || !is_numeric($userId)) {
-            return response()->json([]);
-        }
+        $userId = $request->user()->id;
 
         // Get IDs of users who already have any friendship record with this user (sent or received)
         $sentIds = Friendship::where('sender_id', $userId)->pluck('recipient_id');

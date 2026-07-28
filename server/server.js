@@ -107,11 +107,12 @@ io.on("connection", (socket) => {
   const cookiesStr = socket.handshake.headers.cookie || "";
   const cookies = cookie.parse(cookiesStr);
   const spotifyToken = cookies.spotify_access_token;
-  
+  const appSessionToken = cookies.app_session;
+
   let monitor = null;
-  
+
   if (spotifyToken) {
-    monitor = new SpotifyMonitor(io, socket, spotifyToken);
+    monitor = new SpotifyMonitor(io, socket, spotifyToken, appSessionToken);
     monitor.start(10000); // Poll every 10 secs
   }
 
@@ -146,7 +147,7 @@ io.on("connection", (socket) => {
         item_title: itemTitle,
         item_image: itemImage,
         item_subtitle: itemSubtitle
-      });
+      }, appSessionToken);
     } catch (err) {
       console.error("SERVER[ERROR]: Failed to persist message:", err.message);
     }

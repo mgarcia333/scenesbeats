@@ -12,7 +12,13 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        //
+        // "app_session" is set by Node (or Laravel's own login), not by
+        // Laravel's cookie encrypter — exclude it so it can be read raw.
+        $middleware->encryptCookies(except: ['app_session']);
+
+        $middleware->alias([
+            'app.auth' => \App\Http\Middleware\ResolveAppUser::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         //

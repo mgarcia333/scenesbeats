@@ -28,7 +28,6 @@ class ChatController extends Controller
     public function store(Request $request, $room_id)
     {
         $validated = $request->validate([
-            'user_id' => 'required|exists:users,id',
             'content' => 'nullable|string',
             'type' => 'required|string|in:text,gif,movie,song,list,album,artist',
             'gif_url' => 'nullable|string',
@@ -41,7 +40,7 @@ class ChatController extends Controller
 
         $message = ChatMessage::create([
             'room_id' => $room_id,
-            'user_id' => $validated['user_id'],
+            'user_id' => $request->user()->id,
             'content' => $validated['content'] ?? null,
             'type' => $validated['type'],
             'gif_url' => $validated['gif_url'] ?? null,

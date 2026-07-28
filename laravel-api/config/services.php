@@ -31,4 +31,10 @@ return [
         ],
     ],
 
+    // Shared secret with the Node.js API, used to verify the "app_session"
+    // cookie that identifies the logged-in user (see ResolveAppUser middleware).
+    'app_session' => [
+        'secret' => env('APP_SESSION_SECRET'),
+    ],
+
 ];

@@ -431,7 +431,7 @@ export const generateRecommendation = async (req, res) => {
           motivo: finalResult.motivo
         });
       }
-      saveRecommendationHistory(req.body.userId, recsToSave).catch(console.error);
+      saveRecommendationHistory(req.body.userId, recsToSave, req.cookies.app_session).catch(console.error);
     }
 
     res.json(finalResult);
@@ -683,7 +683,7 @@ export const generateFromList = async (req, res) => {
           motivo: jsonResponse.motivo
         });
       }
-      saveRecommendationHistory(req.body.userId, recsToSave).catch(console.error);
+      saveRecommendationHistory(req.body.userId, recsToSave, req.cookies.app_session).catch(console.error);
     }
 
     res.json(jsonResponse);
@@ -784,7 +784,7 @@ export const completePlaylist = async (req, res) => {
     }));
 
     if (req.body.userId) {
-      saveRecommendationHistory(req.body.userId, enrichedRecs).catch(console.error);
+      saveRecommendationHistory(req.body.userId, enrichedRecs, req.cookies.app_session).catch(console.error);
     }
 
     res.json({ vibra: result.vibra, recomendaciones: enrichedRecs });

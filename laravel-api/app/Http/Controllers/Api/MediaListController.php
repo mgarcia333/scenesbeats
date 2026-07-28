@@ -12,10 +12,7 @@ class MediaListController extends Controller
 {
     public function index(Request $request)
     {
-        $userId = $request->query('user_id');
-        if (!$userId) {
-            return response()->json(['error' => 'user_id required'], 400);
-        }
+        $userId = $request->user()->id;
 
         $lists = MediaList::with(['items', 'collaborators', 'user'])
             ->where('user_id', $userId)
@@ -29,15 +26,16 @@ class MediaListController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'user_id' => 'required|exists:users,id',
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
             'cover_image_url' => 'nullable|string',
             'is_public' => 'boolean'
         ]);
 
+        $userId = $request->user()->id;
+
         $list = MediaList::create([
-            'user_id' => $request->user_id,
+            'user_id' => $userId,
             'name' => $request->name,
             'description' => $request->description,
             'cover_image_url' => $request->cover_image_url,
@@ -46,7 +44,7 @@ class MediaListController extends Controller
 
         // Create activity
         Activity::create([
-            'user_id' => $request->user_id,
+            'user_id' => $userId,
             'type' => 'list_created',
             'data' => [
                 'list_id' => $list->id,
@@ -60,7 +58,7 @@ class MediaListController extends Controller
     public function show($id)
     {
         $list = MediaList::with(['items', 'collaborators', 'user'])->find($id);
-        
+
         if (!$list) {
             return response()->json(['error' => 'Not Found'], 404);
         }
@@ -76,17 +74,25 @@ class MediaListController extends Controller
             return response()->json(['error' => 'Not Found'], 404);
         }
 
+        if ($list->user_id !== $request->user()->id) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $list->update($request->only(['name', 'description', 'cover_image_url', 'is_public']));
 
         return response()->json($list);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $list = MediaList::find($id);
 
         if (!$list) {
             return response()->json(['error' => 'Not Found'], 404);
+        }
+
+        if ($list->user_id !== $request->user()->id) {
+            return response()->json(['error' => 'Forbidden'], 403);
         }
 
         $list->delete();
@@ -99,6 +105,10 @@ class MediaListController extends Controller
 
         if (!$list) {
             return response()->json(['error' => 'List Not Found'], 404);
+        }
+
+        if (!$this->canEdit($list, $request->user()->id)) {
+            return response()->json(['error' => 'Forbidden'], 403);
         }
 
         $request->validate([
@@ -137,8 +147,14 @@ class MediaListController extends Controller
         return response()->json($item, 201);
     }
 
-    public function removeItem($id, $itemId)
+    public function removeItem(Request $request, $id, $itemId)
     {
+        $list = MediaList::find($id);
+
+        if (!$list || !$this->canEdit($list, $request->user()->id)) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $item = MediaListItem::where('media_list_id', $id)->where('id', $itemId)->first();
 
         if (!$item) {
@@ -154,8 +170,12 @@ class MediaListController extends Controller
         $list = MediaList::find($id);
         if (!$list) return response()->json(['error' => 'List Not Found'], 404);
 
+        if ($list->user_id !== $request->user()->id) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $request->validate(['user_id' => 'required|exists:users,id']);
-        
+
         if ($list->user_id == $request->user_id) {
             return response()->json(['error' => 'Owner cannot be a collaborator'], 400);
         }
@@ -170,10 +190,20 @@ class MediaListController extends Controller
         $list = MediaList::find($id);
         if (!$list) return response()->json(['error' => 'List Not Found'], 404);
 
+        if ($list->user_id !== $request->user()->id) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $request->validate(['user_id' => 'required|exists:users,id']);
-        
+
         $list->collaborators()->detach($request->user_id);
 
         return response()->json(['message' => 'Collaborator removed successfully']);
+    }
+
+    private function canEdit(MediaList $list, int $userId): bool
+    {
+        return $list->user_id === $userId
+            || $list->collaborators()->where('user_id', $userId)->exists();
     }
 }

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getSpotifyAuthUrl } from '../utils/spotify.js';
 import { syncUserWithLaravel } from '../utils/laravel.js';
+import { setAppSessionCookie, clearAppSessionCookie } from '../utils/appSession.js';
 
 /**
  * Redirect to Spotify login (main auth flow — state='login').
@@ -52,7 +53,8 @@ export const spotifyCallback = async (req, res) => {
       headers: { 'Authorization': `Bearer ${access_token}` }
     });
 
-    await syncUserWithLaravel(spotifyProfile.data);
+    const laravelSync = await syncUserWithLaravel(spotifyProfile.data);
+    setAppSessionCookie(res, laravelSync.user.id);
 
     // Set Spotify cookies (httpOnly, so JS can't read them — server reads them)
     res.cookie('spotify_access_token', access_token, {
@@ -101,6 +103,7 @@ export const getCurrentUser = async (req, res) => {
     });
 
     const laravelSync = await syncUserWithLaravel(response.data);
+    setAppSessionCookie(res, laravelSync.user.id);
 
     return res.json({
       authenticated: true,
@@ -134,5 +137,6 @@ export const getSpotifyStatus = (req, res) => {
 export const logout = (req, res) => {
   res.clearCookie('spotify_access_token');
   res.clearCookie('spotify_refresh_token');
+  clearAppSessionCookie(res);
   res.json({ message: 'Logged out successfully' });
 };

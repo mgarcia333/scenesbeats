@@ -19,9 +19,13 @@ nodeApi.interceptors.response.use(
   }
 );
 
-// Laravel API client (SQL DB, CRUDs)
+// Laravel API client (SQL DB, CRUDs). withCredentials is required because
+// in production this is a cross-origin call (frontend on Cloudflare Pages,
+// API on Oracle Cloud) — without it the browser won't send the app_session
+// cookie that identifies the logged-in user.
 export const laravelApi = axios.create({
   baseURL: import.meta.env.VITE_LARAVEL_API_URL || 'http://localhost:8000/api',
+  withCredentials: true,
 });
 
 // API Helpers

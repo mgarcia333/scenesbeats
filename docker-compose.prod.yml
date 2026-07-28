@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: mysql:8.0
@@ -21,6 +19,8 @@ services:
     restart: always
     volumes:
       - ./laravel-api:/var/www/html
+    env_file:
+      - ./laravel-api/.env.production
     environment:
       DB_CONNECTION: mysql
       DB_HOST: db
@@ -28,9 +28,12 @@ services:
       DB_DATABASE: scenesbeats
       DB_USERNAME: scenesbeats
       DB_PASSWORD: ${DB_PASSWORD:-secret}
-      APP_URL: http://204.168.248.102/laravel-api
+      APP_URL: https://${DOMAIN:-api.scenesbeats.com}
       APP_ENV: production
       APP_DEBUG: "false"
+      # CORS: the frontend is a different origin now (Cloudflare Pages),
+      # so Laravel needs to know which origin to trust (see config/cors.php).
+      FRONTEND_URL: ${FRONTEND_URL:-https://scenesbeats.com}
     depends_on:
       - db
 
@@ -43,21 +46,20 @@ services:
     environment:
       NODE_ENV: production
       PORT: 5000
-      SPOTIFY_REDIRECT_URI: https://204.168.248.102/api/auth/spotify/callback
-      FRONTEND_URL: https://204.168.248.102
+      SPOTIFY_REDIRECT_URI: https://${DOMAIN:-api.scenesbeats.com}/api/auth/spotify/callback
+      FRONTEND_URL: ${FRONTEND_URL:-https://scenesbeats.com}
       LARAVEL_API_URL: http://nginx/laravel-api/api
     env_file:
       - ./server/.env.production
     depends_on:
       - db
 
+  # Reverse proxy for the backend only (api.scenesbeats.com). The frontend is
+  # static and deployed separately on Cloudflare Pages — see DEPLOYMENT.md.
   nginx:
     build:
       context: .
       dockerfile: nginx/Dockerfile
-      args:
-        VITE_NODE_API_URL: https://204.168.248.102
-        VITE_LARAVEL_API_URL: https://204.168.248.102/laravel-api/api
     container_name: scenesbeats_nginx
     restart: always
     ports:
@@ -65,6 +67,7 @@ services:
       - "443:443"
     volumes:
       - ./laravel-api:/var/www/html:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
     depends_on:
       - api-laravel
       - api-node

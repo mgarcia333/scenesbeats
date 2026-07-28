@@ -21,7 +21,6 @@ class FavoritesController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'user_id' => 'required|exists:users,id',
             'type' => 'required|string',
             'position' => 'required|integer|min:1|max:4',
             'external_id' => 'required|string',
@@ -32,19 +31,24 @@ class FavoritesController extends Controller
 
         $favorite = Favorite::updateOrCreate(
             [
-                'user_id' => $validated['user_id'],
+                'user_id' => $request->user()->id,
                 'type' => $validated['type'],
                 'position' => $validated['position']
             ],
-            $validated
+            $validated + ['user_id' => $request->user()->id]
         );
 
         return response()->json($favorite, 201);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $favorite = Favorite::findOrFail($id);
+
+        if ($favorite->user_id !== $request->user()->id) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $favorite->delete();
 
         return response()->json(['message' => 'Removed from favorites']);

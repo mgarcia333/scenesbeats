@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\AppSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -80,7 +81,7 @@ class AuthController extends Controller
             'status' => 'success',
             'user' => $user,
             'message' => 'User registered successfully'
-        ], 201);
+        ], 201)->withCookie(AppSession::cookie($user->id));
     }
 
     /**
@@ -101,11 +102,10 @@ class AuthController extends Controller
             ], 401);
         }
 
-        // In a real Sanctum setup, we would return a token here
         return response()->json([
             'status' => 'success',
             'user' => $user
-        ]);
+        ])->withCookie(AppSession::cookie($user->id));
     }
 
     /**
@@ -151,10 +151,9 @@ class AuthController extends Controller
     {
         $request->validate([
             'username' => 'required|string|max:255',
-            'user_id'  => 'required|integer',
         ]);
 
-        $user = User::findOrFail($request->user_id);
+        $user = $request->user();
         $user->letterboxd_username = $request->username;
         $user->save();
 

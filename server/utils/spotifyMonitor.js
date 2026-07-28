@@ -7,10 +7,11 @@ import { saveActivity } from './laravel.js';
  * of new recently played tracks.
  */
 class SpotifyMonitor {
-  constructor(io, socket, token) {
+  constructor(io, socket, token, appSessionToken) {
     this.io = io;
     this.socket = socket;
     this.token = token;
+    this.appSessionToken = appSessionToken;
     this.intervalId = null;
     this.lastPlayedAt = null;
     this.lastTrackId = null;
@@ -92,7 +93,7 @@ class SpotifyMonitor {
             artwork: track.album.images[0]?.url,
             spotify_url: track.external_urls?.spotify
           }
-        });
+        }, this.appSessionToken);
 
         this.lastTrackId = track.id;
       }

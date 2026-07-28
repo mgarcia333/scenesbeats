@@ -9,14 +9,11 @@ use Illuminate\Http\Request;
 class RecommendationHistoryController extends Controller
 {
     /**
-     * Get the latest recommendations for a user
+     * Get the latest recommendations for the logged-in user (private).
      */
     public function index(Request $request)
     {
-        $userId = $request->query('user_id');
-        if (!$userId) return response()->json(['error' => 'user_id required'], 400);
-
-        $recommendations = RecommendationHistory::where('user_id', $userId)
+        $recommendations = RecommendationHistory::where('user_id', $request->user()->id)
             ->orderBy('created_at', 'desc')
             ->limit(30)
             ->get();
@@ -25,18 +22,17 @@ class RecommendationHistoryController extends Controller
     }
 
     /**
-     * Store multiple recommendations history records
+     * Store multiple recommendations history records for the logged-in user.
      */
     public function storeBatch(Request $request)
     {
         $request->validate([
-            'user_id' => 'required|exists:users,id',
             'recommendations' => 'required|array',
             'recommendations.*.type' => 'required|string',
             'recommendations.*.titulo' => 'required|string',
         ]);
 
-        $userId = $request->user_id;
+        $userId = $request->user()->id;
         $inserted = [];
 
         foreach ($request->recommendations as $rec) {

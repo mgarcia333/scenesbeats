@@ -4,21 +4,30 @@ export const laravelApi = axios.create({
     baseURL: process.env.LARAVEL_API_URL || 'http://127.0.0.1:8000/api',
 });
 
-export const saveRecommendationHistory = async (userId, recommendations) => {
+/**
+ * Laravel's mutating endpoints require the "app_session" cookie to identify
+ * the acting user (see ResolveAppUser middleware). These server-to-server
+ * calls run on behalf of a specific browser session, so the caller must pass
+ * that browser's app_session cookie value through.
+ */
+const withAppSession = (appSessionToken) =>
+    appSessionToken ? { headers: { Cookie: `app_session=${appSessionToken}` } } : {};
+
+export const saveRecommendationHistory = async (userId, recommendations, appSessionToken) => {
     try {
         if (!userId || !recommendations || recommendations.length === 0) return;
         await laravelApi.post('/recommendations/history', {
             user_id: userId,
             recommendations
-        });
+        }, withAppSession(appSessionToken));
     } catch (error) {
         console.error('Error saving recommendation history:', error.response?.data || error.message);
     }
 };
 
-export const saveChatMessage = async (roomId, data) => {
+export const saveChatMessage = async (roomId, data, appSessionToken) => {
     try {
-        const response = await laravelApi.post(`/chat/${roomId}`, data);
+        const response = await laravelApi.post(`/chat/${roomId}`, data, withAppSession(appSessionToken));
         return response.data;
     } catch (error) {
         console.error('Error saving chat message to Laravel:', {
@@ -34,9 +43,9 @@ export const saveChatMessage = async (roomId, data) => {
 /**
  * Save an activity (like a Spotify play) to the Laravel backend.
  */
-export const saveActivity = async (data) => {
+export const saveActivity = async (data, appSessionToken) => {
     try {
-        const response = await laravelApi.post('/activities', data);
+        const response = await laravelApi.post('/activities', data, withAppSession(appSessionToken));
         return response.data;
     } catch (error) {
         console.error('Error saving activity to Laravel:', error.response?.data || error.message);
@@ -48,8 +57,8 @@ export const saveActivity = async (data) => {
  */
 export const syncUserWithLaravel = async (userData) => {
     try {
-        const avatarUrl = (userData.images && userData.images.length > 0) 
-            ? userData.images[0].url 
+        const avatarUrl = (userData.images && userData.images.length > 0)
+            ? userData.images[0].url
             : null;
 
         const response = await laravelApi.post('/auth/sync-spotify', {
