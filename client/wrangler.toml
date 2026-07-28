@@ -1,0 +1,14 @@
+name = "scenesbeats"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[vars]
+# Public IP (or hostname) of the Oracle Cloud VM running docker-compose.prod.yml.
+# The Worker proxies /api/, /socket.io/ and /laravel-api/ here over plain HTTP.
+ORACLE_HOST = "REPLACE_WITH_ORACLE_PUBLIC_IP"
+ORACLE_PORT = "80"

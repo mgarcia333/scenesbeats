@@ -1,51 +1,49 @@
 # Despliegue a producción — ScenesBeats
 
-Infraestructura: **frontend en Cloudflare Pages**, **backend (Node + Laravel + MySQL) en Oracle Cloud**, ambos bajo el dominio `scenesbeats.com`. Antes de empezar, revisa `ENV_SETUP.md` para la lista de credenciales.
+Sin dominio propio: **`https://scenesbeats.mgarciap.workers.dev`** (Cloudflare Worker) es el único punto de entrada público. Sirve el frontend y hace de proxy hacia una VM de **Oracle Cloud** que corre Node + Laravel + MySQL vía Docker Compose. Revisa `ENV_SETUP.md` para las credenciales antes de empezar.
 
-## 0. Antes de tocar nada
+## Cómo encaja todo
 
-- [ ] Dominio `scenesbeats.com` comprado y dado de alta en Cloudflare (nameservers apuntando a Cloudflare).
-- [ ] Cuenta de Oracle Cloud creada.
+```
+Navegador
+   │  https://scenesbeats.mgarciap.workers.dev
+   ▼
+Cloudflare Worker (client/worker.js)
+   │  sirve /              -> build de React (client/dist)
+   │  proxya /api/*        ─┐
+   │  proxya /socket.io/*   │  fetch() por HTTP simple a ORACLE_HOST:80
+   │  proxya /laravel-api/*─┘
+   ▼
+VM de Oracle Cloud (docker-compose.prod.yml)
+   Nginx :80 -> api-node (Node/Express) / api-laravel (PHP-FPM) -> MySQL
+```
 
----
-
-## Parte 1 — Frontend en Cloudflare Pages
-
-1. Cloudflare dashboard → **Workers & Pages → Create → Pages → Connect to Git** y selecciona el repo.
-2. Build settings:
-   - **Root directory**: `client`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-3. **Settings → Environment variables** (Production): añade `VITE_NODE_API_URL=https://api.scenesbeats.com` y `VITE_LARAVEL_API_URL=https://api.scenesbeats.com/laravel-api/api`. (El backend aún no existe en este punto — no pasa nada, Pages solo las usa como variables de build; podrás re-desplegar cuando el backend esté listo.)
-4. Deploy. Cloudflare te da una URL `*.pages.dev` de prueba.
-5. **Custom domains** → añade `scenesbeats.com` (y `www.scenesbeats.com` si quieres) — como el dominio ya está en tu cuenta de Cloudflare, el DNS se configura solo.
-
-Cada `git push` a la rama de producción vuelve a desplegar automáticamente.
+El navegador solo habla con el Worker — nunca con Oracle directamente — así que todo es un único origen desde su punto de vista, y las cookies (`httpOnly`) funcionan sin trucos de CORS.
 
 ---
 
-## Parte 2 — Backend en Oracle Cloud
+## Parte 1 — Backend en Oracle Cloud
 
-### 2.1 Crear la VM
+### 1.1 Crear la VM
 
 - Oracle Cloud → **Compute → Instances → Create Instance**.
-- Shape recomendado: **Ampere A1** (Always Free — 4 OCPU / 24GB RAM, ARM). Alternativa x86 si prefieres: `VM.Standard.E2.1.Micro` (mucho más justo de recursos para Node+PHP-FPM+MySQL+Nginx a la vez).
-- Imagen: Ubuntu 24.04 LTS (arm64 si eliges Ampere).
-- Guarda la clave SSH y la IP pública.
+- Shape recomendado: **Ampere A1** (Always Free — 4 OCPU / 24GB RAM, ARM). Alternativa x86: `VM.Standard.E2.1.Micro` (más justo de recursos).
+- Imagen: Ubuntu 24.04 LTS.
+- **Recomendado**: reserva la IP pública como "Reserved Public IP" (en vez de la efímera por defecto) para que no cambie si reinicias la instancia — el Worker apunta a esta IP a pelo, sin DNS de por medio.
+- Anota la IP pública.
 
-### 2.2 Abrir puertos — el gotcha típico de Oracle Cloud
+### 1.2 Abrir el puerto 80 — el gotcha típico de Oracle Cloud
 
-Oracle Cloud bloquea el tráfico entrante **en dos capas independientes**; hay que abrir 80/443 en ambas o no llegará tráfico:
+Oracle Cloud bloquea el tráfico entrante **en dos capas independientes**; hay que abrir el puerto en ambas:
 
-1. **Security List / Network Security Group** de la VCN (en el panel web de Oracle): añade reglas de ingreso para `0.0.0.0/0` en los puertos 80 y 443 (TCP).
-2. **Firewall del propio sistema operativo** (Ubuntu trae `iptables`/`netfilter-persistent` activo por defecto en las imágenes de Oracle):
+1. **Security List / Network Security Group** de la VCN (panel web de Oracle): regla de ingreso para el puerto 80 (TCP). Para más seguridad, en vez de `0.0.0.0/0` puedes restringirlo a los [rangos de IP de Cloudflare](https://www.cloudflare.com/ips/) — así solo el Worker (vía la red de Cloudflare) puede llegar a tu VM, no cualquiera que descubra la IP.
+2. **Firewall del propio sistema operativo**:
    ```bash
    sudo iptables -I INPUT -p tcp --dport 80 -j ACCEPT
-   sudo iptables -I INPUT -p tcp --dport 443 -j ACCEPT
    sudo netfilter-persistent save
    ```
 
-### 2.3 Instalar Docker
+### 1.3 Instalar Docker y clonar el repo
 
 ```bash
 sudo apt update && sudo apt upgrade -y
@@ -55,23 +53,7 @@ git clone <tu-repo> scenesbeats
 cd scenesbeats
 ```
 
-### 2.4 DNS en Cloudflare
-
-DNS → registro `A`: `api.scenesbeats.com` → IP pública de la VM de Oracle, proxy (nube naranja) **activado**.
-
-### 2.5 Certificado de origen de Cloudflare
-
-Dashboard de Cloudflare → **SSL/TLS → Origin Server → Create Certificate** (incluye `api.scenesbeats.com`). En la VM:
-
-```bash
-mkdir -p nginx/certs
-nano nginx/certs/origin.crt   # pega el certificado
-nano nginx/certs/origin.key   # pega la clave privada
-```
-
-No se commitean (`nginx/certs/.gitignore`).
-
-### 2.6 Variables de entorno
+### 1.4 Variables de entorno
 
 ```bash
 cp .env.example .env
@@ -79,11 +61,7 @@ cp server/.env.production.example server/.env.production
 cp laravel-api/.env.production.example laravel-api/.env.production
 ```
 
-Edita los 3 ficheros siguiendo `ENV_SETUP.md`:
-
-- **`.env`** (raíz): `DOMAIN=api.scenesbeats.com`, `FRONTEND_URL=https://scenesbeats.com`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`.
-- **`server/.env.production`**: credenciales de Spotify/TMDB/Gemini, `APP_SESSION_SECRET`.
-- **`laravel-api/.env.production`**: `APP_KEY`, `DB_PASSWORD` (igual que en `.env`), `FRONTEND_URL=https://scenesbeats.com`, y el mismo `APP_SESSION_SECRET`.
+Edita los 3 ficheros siguiendo `ENV_SETUP.md` (todos usan `FRONTEND_URL=https://scenesbeats.mgarciap.workers.dev`, más las credenciales de Spotify/TMDB/Gemini, `DB_PASSWORD` y `APP_SESSION_SECRET`).
 
 ```bash
 # APP_KEY (cópialo tal cual, con el prefijo "base64:")
@@ -93,18 +71,13 @@ docker run --rm -v "$(pwd)/laravel-api":/app -w /app composer:latest sh -c "comp
 openssl rand -hex 32
 ```
 
-### 2.7 Spotify Developer Dashboard
-
-1. Añade el redirect URI de producción: `https://api.scenesbeats.com/api/auth/spotify/callback`.
-2. Si sigue en "Development Mode", solicita **Extended Quota Mode** cuanto antes (puede tardar días).
-
-### 2.8 Build y arranque
+### 1.5 Build y arranque
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-### 2.9 Migraciones
+### 1.6 Migraciones
 
 ```bash
 docker compose -f docker-compose.prod.yml exec api-laravel php artisan migrate --force
@@ -113,40 +86,87 @@ docker compose -f docker-compose.prod.yml exec api-laravel php artisan config:ca
 docker compose -f docker-compose.prod.yml exec api-laravel php artisan route:cache
 ```
 
-### 2.10 Cloudflare en modo estricto
+### 1.7 Comprobación directa (antes de meter el Worker de por medio)
 
-**SSL/TLS → "Full (strict)"** para `api.scenesbeats.com` ahora que Nginx tiene un certificado de origen válido.
+```bash
+curl http://<IP_ORACLE>/api/health
+# {"status":"ok","service":"ScenesBeats API"}
+```
+
+Si esto no responde, arréglalo antes de seguir — el Worker fallará exactamente igual.
 
 ---
 
-## Parte 3 — Smoke tests (con las dos partes ya desplegadas)
+## Parte 2 — Frontend + proxy en Cloudflare Worker
 
-- `curl https://api.scenesbeats.com/api/health` → `{"status":"ok",...}`.
-- Abrir `https://scenesbeats.com`, hacer login con Spotify de extremo a extremo.
-- DevTools → Network → confirma que las llamadas a `https://api.scenesbeats.com/laravel-api/api/...` llevan cabecera `Cookie` y no hay errores de CORS en consola.
-- Cargar favoritos/listas, mandar un mensaje de chat y verlo llegar por WebSocket.
+### 2.1 Instalar Wrangler y autenticarte
+
+```bash
+cd client
+npm install
+npx wrangler login
+```
+
+### 2.2 Configurar la IP de Oracle
+
+Edita `client/wrangler.toml` y sustituye `ORACLE_HOST` por la IP pública de tu VM (la del paso 1.1).
+
+### 2.3 Compilar el frontend con las URLs correctas
+
+El build de Vite necesita saber la URL pública (la del propio Worker, porque todo es same-origin). Crea `client/.env.production` (local, no hace falta commitearlo):
+
+```bash
+cat > .env.production <<'EOF'
+VITE_NODE_API_URL=https://scenesbeats.mgarciap.workers.dev
+VITE_LARAVEL_API_URL=https://scenesbeats.mgarciap.workers.dev/laravel-api/api
+EOF
+```
+
+### 2.4 Desplegar
+
+```bash
+npm run deploy
+```
+
+Esto ejecuta `vite build` (genera `client/dist`) y luego `wrangler deploy`, que sube tanto los assets estáticos como `worker.js` a `scenesbeats.mgarciap.workers.dev`.
+
+---
+
+## Parte 3 — Spotify Developer Dashboard
+
+1. Añade el redirect URI: `https://scenesbeats.mgarciap.workers.dev/api/auth/spotify/callback`.
+2. Si sigue en "Development Mode", solicita **Extended Quota Mode** cuanto antes (puede tardar días). Mientras tanto, añade manualmente a la allowlist a los usuarios de prueba (máx. ~25).
+
+---
+
+## Parte 4 — Smoke tests
+
+- `https://scenesbeats.mgarciap.workers.dev/api/health` → `{"status":"ok",...}`.
+- Abrir el sitio, hacer login con Spotify de extremo a extremo.
+- DevTools → Network → confirma que las llamadas a `/laravel-api/api/...` llevan cabecera `Cookie` (mismo origen, no debería haber ningún error de CORS en consola).
+- Cargar favoritos/listas, mandar un mensaje de chat y verlo llegar por WebSocket (el Worker también proxya `/socket.io/`).
 - Con dos usuarios de prueba: confirma que el usuario A no puede borrar un favorito ni una lista del usuario B llamando directamente al endpoint (debe devolver 401/403).
 
-## 4. Checklist final
+## Checklist final
 
 - [ ] `APP_DEBUG=false` en `laravel-api/.env.production`.
 - [ ] `NODE_ENV=production` en `server/.env.production`.
 - [ ] Backups periódicos del volumen `db_data` de MySQL.
+- [ ] Security List de Oracle restringida a IPs de Cloudflare (opcional pero recomendado, ver 1.2).
 - [ ] Extended Quota Mode de Spotify solicitado (o allowlist de prueba mientras tanto).
 
 ## Mantenimiento
 
 ```bash
-# Ver logs (en la VM de Oracle)
+# Backend — ver logs / redesplegar (en la VM de Oracle)
 docker compose -f docker-compose.prod.yml logs -f api-node
 docker compose -f docker-compose.prod.yml logs -f api-laravel
+git pull && docker compose -f docker-compose.prod.yml up -d --build
 
-# Redesplegar el backend tras un cambio de código
-git pull
-docker compose -f docker-compose.prod.yml up -d --build
-
-# El frontend se redespliega solo en cada push (Cloudflare Pages)
-
-# Parar todo el backend
-docker compose -f docker-compose.prod.yml down
+# Frontend — redesplegar tras un cambio (en tu máquina, dentro de client/)
+npm run deploy
 ```
+
+## Nota sobre las limitaciones de esta arquitectura
+
+Sin dominio propio, el hop Worker → Oracle viaja por HTTP simple (sin TLS) por la red pública — aceptable porque el navegador nunca toca esa IP directamente, pero es cifrado extremo-a-extremo peor que con un dominio propio y un certificado en el origen. Si más adelante compras un dominio, vale la pena volver al esquema con Cloudflare Pages + `api.tudominio.com` (Oracle) + certificado de origen, que es más robusto. Este documento seguirá funcionando como referencia si decides dar ese paso.
