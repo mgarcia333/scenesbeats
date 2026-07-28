@@ -99,7 +99,26 @@ Si esto no responde, arréglalo antes de seguir — el Worker fallará exactamen
 
 ## Parte 2 — Frontend + proxy en Cloudflare Worker
 
-### 2.1 Instalar Wrangler y autenticarte
+Hay dos formas de desplegar el Worker. Si ya conectaste el repo a Cloudflare (Workers Builds, despliegue automático en cada push), usa la **Opción A**. Si prefieres desplegar tú mismo desde tu máquina, usa la **Opción B**.
+
+### Opción A — Cloudflare Workers Builds (conectado a git)
+
+Cloudflare necesita saber que el proyecto real vive en `client/`, no en la raíz del repo — si no, instala las dependencias equivocadas, nunca compila con Vite, y sirve el código fuente sin construir (error típico: `Failed to load module script... MIME type "text/jsx"`).
+
+1. Dashboard de Cloudflare → **Workers & Pages → scenesbeats → Settings → Build**.
+2. En **Build configuration**, pon exactamente:
+   - **Root directory**: `client`
+   - **Build command**: `npm run build`
+   - **Deploy command**: `npx wrangler deploy`
+3. En **Variables and Secrets** (del build, no del Worker en runtime — son para Vite en tiempo de compilación), añade:
+   - `VITE_NODE_API_URL` = `https://scenesbeats.mgarciap.workers.dev`
+   - `VITE_LARAVEL_API_URL` = `https://scenesbeats.mgarciap.workers.dev/laravel-api/api`
+4. Edita `client/wrangler.toml` en el repo y sustituye `ORACLE_HOST` por la IP pública de tu VM de Oracle (paso 1.1) — hay que commitear y subir este cambio.
+5. Guarda y lanza un nuevo deployment (push a la rama conectada, o "Retry deployment" desde el dashboard).
+
+`client/wrangler.toml` ya trae un bloque `[build] command = "npm run build"` como red de seguridad, para que Wrangler compile el proyecto igualmente aunque el "Build command" del dashboard no se ejecute por alguna razón.
+
+### Opción B — Manual desde tu máquina
 
 ```bash
 cd client
@@ -107,13 +126,7 @@ npm install
 npx wrangler login
 ```
 
-### 2.2 Configurar la IP de Oracle
-
-Edita `client/wrangler.toml` y sustituye `ORACLE_HOST` por la IP pública de tu VM (la del paso 1.1).
-
-### 2.3 Compilar el frontend con las URLs correctas
-
-El build de Vite necesita saber la URL pública (la del propio Worker, porque todo es same-origin). Crea `client/.env.production` (local, no hace falta commitearlo):
+Edita `client/wrangler.toml` con la IP de Oracle en `ORACLE_HOST`, crea `client/.env.production` (local, no se commitea):
 
 ```bash
 cat > .env.production <<'EOF'
@@ -121,8 +134,6 @@ VITE_NODE_API_URL=https://scenesbeats.mgarciap.workers.dev
 VITE_LARAVEL_API_URL=https://scenesbeats.mgarciap.workers.dev/laravel-api/api
 EOF
 ```
-
-### 2.4 Desplegar
 
 ```bash
 npm run deploy
@@ -163,8 +174,9 @@ docker compose -f docker-compose.prod.yml logs -f api-node
 docker compose -f docker-compose.prod.yml logs -f api-laravel
 git pull && docker compose -f docker-compose.prod.yml up -d --build
 
-# Frontend — redesplegar tras un cambio (en tu máquina, dentro de client/)
-npm run deploy
+# Frontend — con Workers Builds conectado a git, cada push a la rama
+# configurada redespliega solo. Si despliegas manualmente (Opción B):
+cd client && npm run deploy
 ```
 
 ## Nota sobre las limitaciones de esta arquitectura

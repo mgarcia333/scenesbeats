@@ -2,6 +2,15 @@ name = "scenesbeats"
 main = "worker.js"
 compatibility_date = "2024-09-23"
 
+# Makes `wrangler deploy` always compile the Vite build first, regardless of
+# whether the platform running it (Cloudflare Workers Builds, a local
+# terminal, CI...) has its own separate "build command" configured. This is
+# a safety net — Root directory still needs to be set to "client" wherever
+# this is deployed from, so Wrangler finds THIS file instead of inventing a
+# default config that serves the raw, unbuilt source.
+[build]
+command = "npm run build"
+
 [assets]
 directory = "./dist"
 binding = "ASSETS"
