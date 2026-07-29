@@ -9,8 +9,7 @@ ScenesBeats es ahora **un único Cloudflare Worker** (`client/`): sirve el front
 | `WORKER_SESSION_SECRET` | Generada tú mismo: `openssl rand -hex 32` | Sí — identifica al usuario logueado (cookie `app_session`) |
 | `SPOTIFY_CLIENT_ID` | [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) → crea una app | Sí — login con Spotify (flujo PKCE, **no** hace falta el Client Secret) |
 | `TMDB_API_KEY` | [TMDB → Settings → API](https://www.themoviedb.org/settings/api) | Sí — búsqueda y detalle de películas |
-| `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Sí — recomendaciones IA |
-| `GROQ_API_KEY` | [Groq Console](https://console.groq.com/keys) | No — solo se usa como respaldo si Gemini falla; si no la pones, simplemente no hay ese respaldo |
+| `GROQ_API_KEY` | [Groq Console](https://console.groq.com/keys) | Sí — recomendaciones IA (modelo Llama 3.3 70B, gratis con límites generosos) |
 
 **Importante sobre Spotify**: añade `https://<tu-worker>.workers.dev/api/auth/spotify/callback` como redirect URI en el dashboard de Spotify. Si la app sigue en "Development Mode", solo funciona para ~25 usuarios en la allowlist — pide "Extended Quota Mode" para que cualquiera pueda entrar (tarda unos días en aprobarse).
 
@@ -37,7 +36,6 @@ npx wrangler d1 migrations apply scenesbeats-db --remote
 - [ ] `npx wrangler d1 migrations apply scenesbeats-db --remote` ejecutado.
 - [ ] `WORKER_SESSION_SECRET` generado y puesto como Secret.
 - [ ] App de Spotify creada, redirect URI añadido, Client ID puesto como Secret.
-- [ ] API keys de TMDB y Gemini puestas como Secrets.
-- [ ] (Opcional) API key de Groq como Secret, si quieres el respaldo cuando Gemini falle.
+- [ ] API keys de TMDB y Groq puestas como Secrets.
 
 Ver `DEPLOYMENT.md` para los pasos completos, en orden.

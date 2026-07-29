@@ -1,7 +1,7 @@
 import { json, errorResponse } from '../http.js';
 import { requireUser } from '../auth.js';
 import { resolveSpotifyToken } from '../spotifyToken.js';
-import { geminiGenerate, groqGenerate, fetchLetterboxdContext } from '../gemini.js';
+import { groqGenerate, fetchLetterboxdContext } from '../ai.js';
 import { saveRecommendationHistoryForUser } from './recommendationHistory.js';
 
 async function tmdbSearchMovie(env, query) {
@@ -262,14 +262,9 @@ export function registerRecommendationRoutes(router) {
       console.log(`Generating AI recommendation for mode: ${mode}...`);
       let recommendationText;
       try {
-        recommendationText = await geminiGenerate(env, prompt, { temperature: 0.8 });
+        recommendationText = await groqGenerate(env, prompt, { temperature: 0.8 });
       } catch {
-        console.warn('Gemini failed, trying Groq fallback...');
-        try {
-          recommendationText = await groqGenerate(env, prompt);
-        } catch {
-          return errorResponse('Servicios de IA temporalmente saturados.', 503, headers);
-        }
+        return errorResponse('Servicios de IA temporalmente saturados.', 503, headers);
       }
 
       let recJSON;
@@ -287,9 +282,11 @@ export function registerRecommendationRoutes(router) {
           if (attempts < maxRetries) {
             const retryPrompt = `${prompt}\n\nIMPORTANT: Your previous response was not valid JSON. Please provide ONLY the JSON object, NO markdown, NO text.`;
             try {
-              recommendationText = await geminiGenerate(env, retryPrompt, { temperature: 0.5 });
+              recommendationText = await groqGenerate(env, retryPrompt, { temperature: 0.5 });
             } catch {
-              recommendationText = await groqGenerate(env, retryPrompt);
+              // leave recommendationText as-is; the loop's next JSON.parse
+              // attempt will fail the same way and fall through to the
+              // hardcoded fallback below once maxRetries is reached.
             }
           } else {
             console.error('Final parse attempt failed. Using fallback.');
@@ -490,14 +487,9 @@ export function registerRecommendationRoutes(router) {
 
       let text;
       try {
-        text = await geminiGenerate(env, `${systemInstruction}\n\n${context}\nFORMATO JSON:\n${outputFormat}`, { temperature: 0.8 });
+        text = await groqGenerate(env, `${systemInstruction}\n\n${context}\nFORMATO JSON:\n${outputFormat}`, { temperature: 0.8 });
       } catch {
-        console.warn('Gemini (list) failed, trying Groq fallback...');
-        try {
-          text = await groqGenerate(env, `${systemInstruction}\n\n${context}\nFORMATO JSON:\n${outputFormat}`);
-        } catch {
-          return errorResponse('El servicio de IA está temporalmente saturado.', 503);
-        }
+        return errorResponse('El servicio de IA está temporalmente saturado.', 503);
       }
 
       let jsonResponse;
@@ -614,12 +606,7 @@ export function registerRecommendationRoutes(router) {
   ]
 }`;
 
-      let text;
-      try {
-        text = await geminiGenerate(env, `${sys}\n\n${context}\nFORMATO JSON:\n${outputFormat}`, { temperature: 0.85 });
-      } catch {
-        text = await groqGenerate(env, `${sys}\n\n${context}\nFORMATO JSON:\n${outputFormat}`);
-      }
+      const text = await groqGenerate(env, `${sys}\n\n${context}\nFORMATO JSON:\n${outputFormat}`, { temperature: 0.85 });
 
       const result = JSON.parse(text);
 

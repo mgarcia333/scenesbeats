@@ -45,8 +45,7 @@ Vía dashboard (**Workers & Pages → tu Worker → Settings → Variables and S
 npx wrangler secret put WORKER_SESSION_SECRET   # openssl rand -hex 32
 npx wrangler secret put SPOTIFY_CLIENT_ID
 npx wrangler secret put TMDB_API_KEY
-npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put GROQ_API_KEY             # opcional, respaldo si Gemini falla
+npx wrangler secret put GROQ_API_KEY             # recomendaciones IA (Llama 3.3 70B)
 ```
 
 ## 3. Spotify Developer Dashboard
@@ -88,7 +87,7 @@ npx wrangler d1 migrations apply scenesbeats-db --remote
 - Abrir el sitio, hacer login con Spotify de extremo a extremo.
 - Cargar favoritos/listas, crear una lista, añadir un colaborador.
 - Mandar un mensaje de chat y comprobar que aparece (con el retraso normal del sondeo, ~4s).
-- Generar una recomendación IA (necesita `GEMINI_API_KEY` real).
+- Generar una recomendación IA (necesita `GROQ_API_KEY` real).
 - Con dos usuarios de prueba: confirmar que el usuario A no puede borrar/editar recursos del usuario B llamando directamente al endpoint (debe dar 401/403).
 - DevTools → Network: confirmar que no hay ninguna conexión WebSocket (ya no existe Socket.io) y que el chat/feed/lista se siguen actualizando solos.
 

@@ -21,9 +21,9 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "scenesbeats-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "bf91104c-a303-4c34-918d-6a50f87e8e02"
 
-# Secrets (SPOTIFY_CLIENT_ID, TMDB_API_KEY, GEMINI_API_KEY, WORKER_SESSION_SECRET)
+# Secrets (SPOTIFY_CLIENT_ID, TMDB_API_KEY, GROQ_API_KEY, WORKER_SESSION_SECRET)
 # are NOT set here — see ENV_SETUP.md. They're set with `wrangler secret put`
 # or the dashboard's "Variables and Secrets" (runtime, not build) so they
 # never end up committed to the repo.
