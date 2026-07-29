@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Wrangler local dev state and local secrets (see ENV_SETUP.md)
+.wrangler
+.dev.vars
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

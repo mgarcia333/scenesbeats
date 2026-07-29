@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Header from './components/Header';
 import Navbar from './components/Navbar';
@@ -18,14 +18,10 @@ import Chat from './views/Chat';
 import ToastSystem from './components/ToastSystem';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { io } from 'socket.io-client';
-import './index.css'; 
+import { socialApi, spotifyApi } from './api';
+import { usePolling } from './hooks/usePolling';
+import './index.css';
 import './i18n';
-
-// Connect to Node.js Socket server
-export const socket = io(import.meta.env.VITE_NODE_API_URL || 'http://localhost:5000', {
-  withCredentials: true
-});
 
 /**
  * PrivateRoute: redirects to /login if user is not authenticated.
@@ -48,7 +44,8 @@ function App() {
     <GoogleOAuthProvider clientId={googleClientId}>
       <AuthProvider>
         <Router>
-          <SocketHandler />
+          <NotificationHandler />
+          <NowPlayingReporter />
           <ToastSystem />
           <MainLayout />
         </Router>
@@ -132,46 +129,105 @@ const MainLayout = () => {
     );
 };
 
-const SocketHandler = () => {
+const NOTIFICATION_POLL_MS = 20000;
+
+/**
+ * Polls for new friend requests / accepted requests and fires the same
+ * toasts the old Socket.io "friend_request"/"friend_accepted" pushes did.
+ * "user_status" (online/offline) had no listener doing anything with it —
+ * dropped, see the migration plan for the online-status replacement
+ * (users.last_seen_at, checked where presence is actually shown).
+ */
+const NotificationHandler = () => {
     const { user } = useAuth();
-    
-    useEffect(() => {
-        if (user) {
-            socket.emit('register_user', user.id);
-            
-            socket.on('friend_request', (data) => {
-                window.dispatchEvent(new CustomEvent('toast', { 
-                    detail: { 
-                        title: 'Nueva solicitud', 
-                        message: `${data.from} quiere ser tu amigo`, 
-                        type: 'friend_request' 
-                    } 
-                }));
-            });
+    const seenPendingIds = useRef(new Set());
+    const seenAcceptedIds = useRef(new Set());
+    const isFirstRun = useRef(true);
 
-            socket.on('friend_accepted', (data) => {
-                window.dispatchEvent(new CustomEvent('toast', { 
-                    detail: { 
-                        title: '¡Solicitud aceptada!', 
-                        message: `${data.friend_name} ahora es tu amigo`, 
-                        type: 'friend_accepted' 
-                    } 
-                }));
-            });
+    usePolling(async () => {
+        if (!user) return;
 
-            socket.on('user_status', (data) => {
-                // Global status update - other components can listen if they want
-                // For now just keep it in socket internal state if needed
-            });
+        try {
+            const [pendingRes, activitiesRes] = await Promise.all([
+                socialApi.getPendingRequests(user.id),
+                socialApi.getActivities(),
+            ]);
+
+            if (!isFirstRun.current) {
+                pendingRes.data.forEach((request) => {
+                    if (!seenPendingIds.current.has(request.id)) {
+                        window.dispatchEvent(new CustomEvent('toast', {
+                            detail: {
+                                title: 'Nueva solicitud',
+                                message: `${request.sender?.name} quiere ser tu amigo`,
+                                type: 'friend_request'
+                            }
+                        }));
+                    }
+                });
+            }
+            seenPendingIds.current = new Set(pendingRes.data.map((request) => request.id));
+
+            const acceptedForMe = activitiesRes.data.filter(
+                (activity) => activity.type === 'friend_added' && activity.subject_id === user.id
+            );
+            if (!isFirstRun.current) {
+                acceptedForMe.forEach((activity) => {
+                    if (!seenAcceptedIds.current.has(activity.id)) {
+                        window.dispatchEvent(new CustomEvent('toast', {
+                            detail: {
+                                title: '¡Solicitud aceptada!',
+                                message: `${activity.data?.friend_name} ahora es tu amigo`,
+                                type: 'friend_accepted'
+                            }
+                        }));
+                    }
+                });
+            }
+            acceptedForMe.forEach((activity) => seenAcceptedIds.current.add(activity.id));
+
+            isFirstRun.current = false;
+        } catch (err) {
+            console.error('Notification polling failed:', err);
         }
-        
-        return () => {
-            socket.off('friend_request');
-            socket.off('friend_accepted');
-            socket.off('user_status');
-        };
-    }, [user]);
-    
+    }, user ? NOTIFICATION_POLL_MS : null, [user?.id]);
+
+    return null;
+};
+
+const NOW_PLAYING_PING_MS = 15000;
+
+/**
+ * Replaces the old server-side SpotifyMonitor (Node polled every connected
+ * user's Spotify token and broadcast the result via Socket.io). Now each
+ * browser reports its own status directly — see worker/routes/nowPlaying.js.
+ */
+const NowPlayingReporter = () => {
+    const { user, spotifyConnected } = useAuth();
+
+    usePolling(async () => {
+        if (!user || !spotifyConnected) return;
+
+        try {
+            const res = await spotifyApi.getCurrentlyPlaying();
+            const isPlaying = !!res.data?.is_playing;
+            const item = res.data?.item;
+
+            await spotifyApi.pingNowPlaying({
+                is_playing: isPlaying,
+                track: isPlaying && item ? {
+                    id: item.id,
+                    name: item.name,
+                    artist: item.artists?.[0]?.name,
+                    artwork: item.album?.images?.[0]?.url,
+                    spotify_url: item.external_urls?.spotify,
+                } : null,
+            });
+        } catch (err) {
+            console.warn('Now-playing ping failed:', err);
+        }
+    }, (user && spotifyConnected) ? NOW_PLAYING_PING_MS : null, [user?.id, spotifyConnected]);
+
     return null;
 };
 

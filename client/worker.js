@@ -1,48 +1,52 @@
+import { Router } from 'itty-router';
+import { registerAuthRoutes } from './src/worker/auth.js';
+import { registerFavoritesRoutes } from './src/worker/routes/favorites.js';
+import { registerListRoutes } from './src/worker/routes/lists.js';
+import { registerFriendshipRoutes } from './src/worker/routes/friendships.js';
+import { registerActivityRoutes } from './src/worker/routes/activities.js';
+import { registerChatRoutes } from './src/worker/routes/chat.js';
+import { registerRecommendationHistoryRoutes } from './src/worker/routes/recommendationHistory.js';
+import { registerUserRoutes } from './src/worker/routes/users.js';
+import { registerSpotifyRoutes } from './src/worker/routes/spotify.js';
+import { registerMovieRoutes } from './src/worker/routes/movie.js';
+import { registerNowPlayingRoutes } from './src/worker/routes/nowPlaying.js';
+import { registerRecommendationRoutes } from './src/worker/routes/recommendations.js';
+
 /**
- * Cloudflare Worker acting as the single public entry point for ScenesBeats.
- *
- * Why this exists: without a custom domain, the frontend (this Worker, at
- * scenesbeats.mgarciap.workers.dev) and the backend (Node + Laravel on an
- * Oracle Cloud VM, reachable only by IP) can't share a root domain. Routing
- * everything through this Worker makes the browser see a single origin —
- * the static SPA and the API/WebSocket traffic all come from the same host
- * — so cookies (httpOnly, SameSite=Lax) keep working with zero CORS setup,
- * exactly like the original same-origin Nginx design.
- *
- * The Worker <-> Oracle hop travels over plain HTTP on the public internet
- * (no TLS on the origin) since only Cloudflare's edge talks to it, never the
- * browser directly. See DEPLOYMENT.md for the trade-offs and how to
- * restrict Oracle's firewall to Cloudflare's IP ranges to mitigate this.
+ * Single Cloudflare Worker serving both the static React build (via the
+ * ASSETS binding, see wrangler.toml) and the entire API (via D1) — no
+ * separate backend server. See the migration plan for the full rationale.
  */
+const router = Router();
+
+registerAuthRoutes(router);
+registerFavoritesRoutes(router);
+registerListRoutes(router);
+registerFriendshipRoutes(router);
+registerActivityRoutes(router);
+registerChatRoutes(router);
+registerRecommendationHistoryRoutes(router);
+registerUserRoutes(router);
+registerSpotifyRoutes(router);
+registerMovieRoutes(router);
+registerNowPlayingRoutes(router);
+registerRecommendationRoutes(router);
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    const isBackendPath =
-      url.pathname.startsWith('/api/') ||
-      url.pathname.startsWith('/socket.io/') ||
-      url.pathname.startsWith('/laravel-api/');
-
-    if (!isBackendPath) {
-      // Static SPA assets (the Vite build). Unmatched paths fall back to
-      // index.html via `not_found_handling` in wrangler.toml.
-      return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith('/api/')) {
+      const response = await router.fetch(request, env, ctx);
+      return (
+        response ||
+        new Response(JSON.stringify({ error: 'Not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
     }
 
-    if (!env.ORACLE_HOST) {
-      return new Response('ORACLE_HOST is not configured (see wrangler.toml)', { status: 500 });
-    }
-
-    const target = new URL(request.url);
-    target.protocol = 'http:';
-    target.hostname = env.ORACLE_HOST;
-    target.port = env.ORACLE_PORT || '80';
-
-    const proxied = new Request(target.toString(), request);
-    proxied.headers.set('Host', env.ORACLE_HOST);
-    proxied.headers.set('X-Forwarded-Proto', 'https');
-    proxied.headers.set('X-Forwarded-Host', url.hostname);
-
-    return fetch(proxied);
+    return env.ASSETS.fetch(request);
   },
 };

@@ -3,14 +3,16 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { socialApi, favoritesApi, movieApi, spotifyApi } from '../api';
 import { useAuth } from '../context/AuthContext';
-import { 
-  UserPlus, Check, Clock, Film, Music, 
+import { usePolling } from '../hooks/usePolling';
+import {
+  UserPlus, Check, Clock, Film, Music,
   ChevronLeft, Star, List as ListIcon, Circle, Radio,
   Mail, Flame
 } from 'lucide-react';
 import HorizontalScroll from '../components/HorizontalScroll';
-import { socket } from '../App';
 import LoadingDots from '../components/LoadingDots';
+
+const NOW_PLAYING_POLL_MS = 15000;
 import { MovieCard, SongCard } from '../components/Cards';
 
 const UserProfile = () => {
@@ -49,22 +51,20 @@ const UserProfile = () => {
     fetchProfile();
     fetchFriends();
     fetchRecentSongs();
-    
-    // Socket listener for live activity
-    socket.on('user_activity_update', (data) => {
-      if (String(data.userId) === String(id)) {
-        if (data.isPlaying) {
-          setCurrentlyPlaying(data.track);
-        } else {
-          setCurrentlyPlaying(null);
-        }
-      }
-    });
-
-    return () => {
-      socket.off('user_activity_update');
-    };
   }, [id]);
+
+  // Replaces the old Socket.io "user_activity_update" push — polls this
+  // user's self-reported now-playing status (see spotifyApi.getNowPlaying
+  // and the "ping" call in App.jsx-adjacent Spotify polling).
+  usePolling(async () => {
+    if (!id) return;
+    try {
+      const res = await spotifyApi.getNowPlaying(id);
+      setCurrentlyPlaying(res.data?.is_playing ? res.data.track : null);
+    } catch (err) {
+      console.error('Error fetching now-playing status:', err);
+    }
+  }, id ? NOW_PLAYING_POLL_MS : null, [id]);
 
   const fetchProfile = async () => {
     setLoading(true);
@@ -153,13 +153,11 @@ const UserProfile = () => {
   const handleAddFriend = async () => {
     setLoadingAction(true);
     try {
+      // The recipient's own App-level polling (see App.jsx NotificationHandler)
+      // picks up the new pending request within its interval — no push needed.
       await socialApi.sendRequest({
         sender_id: currentUser.id,
         recipient_id: id
-      });
-      socket.emit('friend_request', {
-        from: currentUser.name,
-        toId: id
       });
       setFriendStatus('pending');
     } catch (err) {

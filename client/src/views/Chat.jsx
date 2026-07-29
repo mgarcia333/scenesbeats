@@ -1,95 +1,54 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-  Send, Smile, Plus, MoreHorizontal, 
+import {
+  Send, Smile, Plus, MoreHorizontal,
   ArrowLeft, Phone, Video, Info, Loader2,
   Trash2, Copy, Reply, Film, Music, List as ListIcon
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { chatApi, socialApi } from '../api';
-import { socket } from '../App';
+import { usePolling } from '../hooks/usePolling';
 import GifPicker from '../components/GifPicker';
 import MediaPickerModal from '../components/MediaPickerModal';
 import LoadingDots from '../components/LoadingDots';
 import { useTranslation } from 'react-i18next';
+
+const POLL_INTERVAL_MS = 4000;
 
 const Chat = () => {
   const { t } = useTranslation();
   const { friendId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  
+
   const [friend, setFriend] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [showGifs, setShowGifs] = useState(false);
   const [showMediaPicker, setShowMediaPicker] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
-  const [friendTyping, setFriendTyping] = useState(false);
-  
+
   const scrollRef = useRef(null);
-  const typingTimeoutRef = useRef(null);
 
   // Deterministic room ID: chat_minId_maxId
-  const roomId = user && friendId 
+  const roomId = user && friendId
     ? `chat_${Math.min(user.id, parseInt(friendId))}_${Math.max(user.id, parseInt(friendId))}`
     : null;
 
   useEffect(() => {
     if (friendId) fetchFriendData();
     if (roomId) {
-      loadMessages();
-      socket.emit('join_room', roomId);
-      
-      socket.on('new_msg', (data) => {
-        if (data.roomId === roomId) {
-          setMessages(prev => [...prev, {
-            ...data,
-            id: data.id || Date.now(),
-            user_id: data.userId, // Align with Laravel
-            item_id: data.itemId,
-            item_type: data.itemType,
-            item_title: data.itemTitle,
-            item_image: data.itemImage,
-            item_subtitle: data.itemSubtitle,
-            user: { id: data.userId, avatar: data.avatar, name: data.userName },
-            created_at: data.created_at || new Date().toISOString()
-          }]);
-        }
-      });
-
-      socket.on('typing_status', (data) => {
-        if (data.roomId === roomId && data.userId !== user?.id) {
-          setFriendTyping(data.isTyping);
-        }
-      });
+      setLoading(true);
+      setMessages([]);
     }
-
-    return () => {
-      if (roomId) {
-        socket.emit('leave_room', roomId);
-        socket.off('new_msg');
-        socket.off('typing_status');
-      }
-    };
   }, [friendId, roomId]);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, friendTyping]);
-
-  const fetchFriendData = async () => {
-    try {
-      const res = await socialApi.getUserProfile(friendId);
-      setFriend(res.data);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const loadMessages = async () => {
-    setLoading(true);
+  // Replaces the old Socket.io "new_msg" push — polls the room's history on
+  // an interval. Since the interval is much longer than a message's save
+  // round-trip, this naturally supersedes the optimistic local message
+  // added in handleSendMessage without needing to de-duplicate anything.
+  usePolling(async () => {
+    if (!roomId) return;
     try {
       const res = await chatApi.getMessages(roomId);
       setMessages(res.data);
@@ -97,6 +56,19 @@ const Chat = () => {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  }, roomId ? POLL_INTERVAL_MS : null, [roomId]);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  const fetchFriendData = async () => {
+    try {
+      const res = await socialApi.getUserProfile(friendId);
+      setFriend(res.data);
+    } catch (err) {
+      console.error(err);
     }
   };
 
@@ -108,49 +80,34 @@ const Chat = () => {
     e.preventDefault();
     if (!input.trim() || !roomId) return;
 
-    const msgData = {
-      roomId,
-      userId: user.id,
-      userName: user.name,
-      avatar: user.avatar,
-      content: input,
-      type: 'text',
-      created_at: new Date().toISOString()
-    };
+    const msgData = { content: input, type: 'text' };
 
-    // Optimistic update
+    // Optimistic update — the next poll (see usePolling above) will replace
+    // this with the persisted version well before the interval fires again.
     setMessages(prev => [...prev, {
       ...msgData,
       id: `temp-${Date.now()}`,
+      created_at: new Date().toISOString(),
       user: { id: user.id, avatar: user.avatar, name: user.name }
     }]);
 
-    socket.emit('send_msg', msgData);
+    chatApi.saveMessage(roomId, msgData).catch(console.error);
     setInput('');
-    handleTyping(false);
   };
 
   const handleGifSelect = (gifUrl) => {
     if (!roomId) return;
 
-    const msgData = {
-      roomId,
-      userId: user.id,
-      userName: user.name,
-      avatar: user.avatar,
-      content: '',
-      gif_url: gifUrl,
-      type: 'gif',
-      created_at: new Date().toISOString()
-    };
+    const msgData = { content: '', gif_url: gifUrl, type: 'gif' };
 
     setMessages(prev => [...prev, {
       ...msgData,
       id: `temp-${Date.now()}`,
+      created_at: new Date().toISOString(),
       user: { id: user.id, avatar: user.avatar, name: user.name }
     }]);
 
-    socket.emit('send_msg', msgData);
+    chatApi.saveMessage(roomId, msgData).catch(console.error);
     setShowGifs(false);
   };
 
@@ -159,44 +116,24 @@ const Chat = () => {
     if (!roomId) return;
 
     const msgData = {
-      roomId,
-      userId: user.id,
-      userName: user.name,
-      avatar: user.avatar,
       content: '', // No text if it's just media
-      itemId: item.id.toString(),
-      itemType: item.type,
-      itemTitle: item.title,
-      itemImage: item.image,
-      itemSubtitle: item.subtitle,
+      item_id: item.id.toString(),
+      item_type: item.type,
+      item_title: item.title,
+      item_image: item.image,
+      item_subtitle: item.subtitle,
       type: item.type, // 'movie', 'song', 'list'
-      created_at: new Date().toISOString()
     };
 
     setMessages(prev => [...prev, {
       ...msgData,
       id: `temp-${Date.now()}`,
+      created_at: new Date().toISOString(),
       user: { id: user.id, avatar: user.avatar, name: user.name }
     }]);
 
-    socket.emit('send_msg', msgData);
+    chatApi.saveMessage(roomId, msgData).catch(console.error);
     setShowMediaPicker(false);
-  };
-
-  const handleTyping = (typing) => {
-    if (typing === isTyping) return;
-    setIsTyping(typing);
-    socket.emit('typing', { roomId, userId: user.id, userName: user.name, isTyping: typing });
-  };
-
-  const onInputChange = (e) => {
-    setInput(e.target.value);
-    handleTyping(true);
-
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    typingTimeoutRef.current = setTimeout(() => {
-      handleTyping(false);
-    }, 2000);
   };
 
   const renderMediaCard = (msg) => {
@@ -285,14 +222,6 @@ const Chat = () => {
               </div>
             );
           })}
-          {friendTyping && (
-             <div className="message-wrapper other">
-                <img src={friend?.avatar || `https://ui-avatars.com/api/?name=${friend?.name}`} className="message-avatar" alt="" />
-                <div className="message-bubble typing-bubble">
-                  <LoadingDots className="compact" />
-                </div>
-             </div>
-          )}
           <div ref={scrollRef} />
         </div>
 
@@ -314,12 +243,11 @@ const Chat = () => {
           </button>
           
           <form className="chat-form" onSubmit={handleSendMessage}>
-            <input 
-              type="text" 
+            <input
+              type="text"
               placeholder={t('common.typeMessage')}
               value={input}
-              onChange={onInputChange}
-              onFocus={() => handleTyping(false)}
+              onChange={(e) => setInput(e.target.value)}
             />
             <button type="submit" className="chat-send-btn" disabled={!input.trim()}>
               <Send size={18} />

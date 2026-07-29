@@ -1,15 +1,17 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { listsApi, recommendationApi, spotifyApi, movieApi, nodeApi, socialApi } from '../api';
+import { usePolling } from '../hooks/usePolling';
 import LoadingDots from '../components/LoadingDots';
 import {
   ArrowLeft, Trash2, X, Sparkles, Music, Film,
   ListMusic, ExternalLink, Check, ChevronDown, ChevronUp, Search, Plus,
   Users, UserPlus, Wand2, Share2, Loader2, Info, Sparkle
 } from 'lucide-react';
-import { socket } from '../App';
+
+const LIST_POLL_MS = 10000;
 
 /* ── Item card ────────────────────────────── */
 const ItemCard = ({ item, canEdit, onRemove, t }) => {
@@ -192,37 +194,30 @@ const ListView = () => {
   const [searching, setSearching] = useState(false);
   const [searchType, setSearchType] = useState('movie');
 
-  useEffect(() => { 
-    if (id) {
-      fetchList(); 
-      
-      // Join real-time list room
-      const room = `list_${id}`;
-      socket.emit('join_room', room);
-      
-      socket.on('list_updated', (data) => {
-        console.log("📝 List updated remotely:", data);
-        // We re-fetch to get the fresh data from Laravel
-        fetchList();
-      });
+  const hasLoadedListRef = useRef(false);
 
-      return () => {
-        socket.emit('leave_room', room);
-        socket.off('list_updated');
-      };
-    }
-  }, [id]);
-
-  useEffect(() => { if (user) fetchFriends(); }, [user]);
-
-  const fetchList = async () => {
-    setLoading(true);
+  const fetchList = async (isBackgroundRefresh = false) => {
+    if (!isBackgroundRefresh) setLoading(true);
     try {
       const res = await listsApi.getOne(id);
       setList(res.data);
     } catch (err) { console.error(err); }
-    finally { setLoading(false); }
+    finally { if (!isBackgroundRefresh) setLoading(false); }
   };
+
+  useEffect(() => {
+    hasLoadedListRef.current = false;
+  }, [id]);
+
+  // Replaces the old Socket.io "list_updated" push (collaborative editing) —
+  // polls the list on an interval instead of waiting for a peer's push.
+  usePolling(async () => {
+    if (!id) return;
+    await fetchList(hasLoadedListRef.current);
+    hasLoadedListRef.current = true;
+  }, id ? LIST_POLL_MS : null, [id]);
+
+  useEffect(() => { if (user) fetchFriends(); }, [user]);
 
   const fetchFriends = async () => {
     try {

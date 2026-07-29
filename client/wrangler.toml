@@ -16,8 +16,14 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
-[vars]
-# Public IP (or hostname) of the Oracle Cloud VM running docker-compose.prod.yml.
-# The Worker proxies /api/, /socket.io/ and /laravel-api/ here over plain HTTP.
-ORACLE_HOST = "REPLACE_WITH_ORACLE_PUBLIC_IP"
-ORACLE_PORT = "80"
+# Created with: npx wrangler d1 create scenesbeats-db
+# Then paste the database_id it prints below.
+[[d1_databases]]
+binding = "DB"
+database_name = "scenesbeats-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Secrets (SPOTIFY_CLIENT_ID, TMDB_API_KEY, GEMINI_API_KEY, WORKER_SESSION_SECRET)
+# are NOT set here — see ENV_SETUP.md. They're set with `wrangler secret put`
+# or the dashboard's "Variables and Secrets" (runtime, not build) so they
+# never end up committed to the repo.

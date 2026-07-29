@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { MovieCard, SongCard } from '../components/Cards';
 import { movieApi, spotifyApi, socialApi, nodeApi } from '../api';
 import { useAuth } from '../context/AuthContext';
-import { socket } from '../App';
-import { 
+import {
   Search as SearchIcon, Clapperboard, Music, 
   Users, UserPlus, Star, User, Check, X, Clock
 } from 'lucide-react';
@@ -198,13 +197,11 @@ const Search = () => {
 
   const handleAddFriend = async (friendId) => {
     try {
+      // The recipient's own App-level polling (see App.jsx NotificationHandler)
+      // picks up the new pending request within its interval — no push needed.
       await socialApi.sendRequest({
         sender_id: user.id,
         recipient_id: friendId
-      });
-      socket.emit('friend_request', {
-        from: user.name,
-        toId: friendId
       });
     } catch (err) {
       console.error("Error sending friend request:", err);

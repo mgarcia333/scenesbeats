@@ -8,8 +8,11 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5171,
     proxy: {
+      // Forwards to `wrangler dev` (see package.json's "dev:worker" script),
+      // which now serves the entire API — there's no separate Node server
+      // anymore.
       '/api': {
-        target: 'http://127.0.0.1:5000',
+        target: 'http://127.0.0.1:8788',
         changeOrigin: true,
       }
     },

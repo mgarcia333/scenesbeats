@@ -1,13 +1,17 @@
 import axios from 'axios';
 
-// Node.js API client (Real-time, Spotify, AI)
-export const nodeApi = axios.create({
-  baseURL: import.meta.env.VITE_NODE_API_URL ? `${import.meta.env.VITE_NODE_API_URL}/api` : '/api',
+// Single API client. The Worker (client/worker.js) serves both the static
+// frontend and every /api/* route from the exact same origin, so there's no
+// longer a Node/Laravel split with two different base URLs — a plain
+// relative "/api" always resolves to the right place (in dev, Vite's proxy
+// forwards it to the local `wrangler dev` server — see vite.config.js).
+const api = axios.create({
+  baseURL: '/api',
   withCredentials: true,
 });
 
 // Interceptor for 401 errors
-nodeApi.interceptors.response.use(
+api.interceptors.response.use(
   (response) => response,
   (error) => {
     // We don't clear localStorage here anymore — let AuthContext decide
@@ -19,14 +23,11 @@ nodeApi.interceptors.response.use(
   }
 );
 
-// Laravel API client (SQL DB, CRUDs). withCredentials is required because
-// in production this is a cross-origin call (frontend on Cloudflare Pages,
-// API on Oracle Cloud) — without it the browser won't send the app_session
-// cookie that identifies the logged-in user.
-export const laravelApi = axios.create({
-  baseURL: import.meta.env.VITE_LARAVEL_API_URL || 'http://localhost:8000/api',
-  withCredentials: true,
-});
+// Kept as two exported names purely so existing call sites throughout the
+// app (nodeApi.get(...), laravelApi.post(...)) don't all need touching —
+// they're the same client underneath now.
+export const nodeApi = api;
+export const laravelApi = api;
 
 // API Helpers
 export const favoritesApi = {
@@ -103,5 +104,8 @@ export const spotifyApi = {
     return nodeApi.get(url);
   },
   getCurrentlyPlaying: () => nodeApi.get('/spotify/currently-playing'),
+  // Self-report + read for the "who's listening to what" feature that used
+  // to be a server-side broadcast — see worker/routes/nowPlaying.js.
+  pingNowPlaying: (data) => nodeApi.post('/spotify/now-playing/ping', data),
+  getNowPlaying: (userId) => nodeApi.get(`/users/${userId}/now-playing`),
 };
-

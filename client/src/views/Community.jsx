@@ -1,18 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { socialApi } from '../api';
 import { useAuth } from '../context/AuthContext';
-import { 
-  Users, UserPlus, Check, X, Clock, MessageSquare, 
+import { usePolling } from '../hooks/usePolling';
+import {
+  Users, UserPlus, Check, X, Clock, MessageSquare,
   Heart, Sparkles, Film, Music, List as ListIcon, Plus
 } from 'lucide-react';
 
 import LoadingDots from '../components/LoadingDots';
-import { socket } from '../App';
+
+const COMMUNITY_POLL_MS = 20000;
+const ONLINE_THRESHOLD_MS = 2 * 60 * 1000;
+const isOnline = (lastSeenAt) => !!lastSeenAt && Date.now() - new Date(`${lastSeenAt.replace(' ', 'T')}Z`).getTime() < ONLINE_THRESHOLD_MS;
 
 const ActivityCard = ({ activity }) => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { user, type, data, created_at } = activity;
   const date = new Date(created_at).toLocaleDateString();
 
@@ -127,51 +132,13 @@ const Community = () => {
   const [pendingRequests, setPendingRequests] = useState([]);
   const [friends, setFriends] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
-  const [onlineUsers, setOnlineUsers] = useState(new Set());
   const [loading, setLoading] = useState(true);
   const [sendingRequest, setSendingRequest] = useState(null); // ID of user being followed
   const navigate = useNavigate();
+  const hasLoadedRef = useRef(false);
 
-  useEffect(() => {
-    fetchData();
-
-    // Listen for real-time activities
-    socket.on('new_activity', (newAct) => {
-      console.log("📣 Real-time activity received:", newAct);
-      setActivities(prev => [newAct, ...prev]);
-    });
-
-    socket.on('friend_request', (data) => {
-      console.log("👥 Friend request received:", data);
-      // We could add it manually or just re-fetch to get the full object
-      fetchData();
-    });
-
-    socket.on('friend_accepted', (data) => {
-      console.log("✅ Friend request accepted:", data);
-      fetchData();
-    });
-
-    socket.on('user_status', (data) => {
-      console.log("📍 User status update:", data);
-      setOnlineUsers(prev => {
-        const newSet = new Set(prev);
-        if (data.status === 'online') newSet.add(data.userId.toString());
-        else newSet.delete(data.userId.toString());
-        return newSet;
-      });
-    });
-
-    return () => {
-      socket.off('new_activity');
-      socket.off('friend_request');
-      socket.off('friend_accepted');
-      socket.off('user_status');
-    };
-  }, [user]);
-
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (isBackgroundRefresh = false) => {
+    if (!isBackgroundRefresh) setLoading(true);
     try {
       const [actRes, pendRes, friendsRes, suggRes] = await Promise.all([
         socialApi.getActivities(),
@@ -186,9 +153,16 @@ const Community = () => {
     } catch (err) {
       console.error("Error fetching community data:", err);
     } finally {
-      setLoading(false);
+      if (!isBackgroundRefresh) setLoading(false);
     }
   };
+
+  // Replaces the old Socket.io push (new_activity/friend_request/friend_accepted
+  // all just re-fetched everything anyway) with a plain poll.
+  usePolling(async () => {
+    await fetchData(hasLoadedRef.current);
+    hasLoadedRef.current = true;
+  }, COMMUNITY_POLL_MS, [user?.id]);
 
   const handleRequestAction = async (requestId, status) => {
     try {
@@ -260,7 +234,7 @@ const Community = () => {
                           onClick={() => navigate(`/user/${friend.id}`)}
                           style={{ cursor: 'pointer' }}
                         />
-                        <span className={onlineUsers.has(friend.id.toString()) ? 'online-indicator' : 'offline-indicator'}></span>
+                        <span className={isOnline(friend.last_seen_at) ? 'online-indicator' : 'offline-indicator'}></span>
                       </div>
                       <span className="friend-name" onClick={() => navigate(`/user/${friend.id}`)} style={{ cursor: 'pointer' }}>{friend.name}</span>
                     </div>

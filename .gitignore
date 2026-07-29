@@ -24,6 +24,5 @@ Thumbs.db
 dist/
 dist-ssr/
 build/
-server/node_modules/
 client/node_modules/
 client/dist/

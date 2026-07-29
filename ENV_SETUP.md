@@ -1,65 +1,43 @@
 # Variables de entorno — guía unificada
 
-ScenesBeats se despliega sin dominio propio:
+ScenesBeats es ahora **un único Cloudflare Worker** (`client/`): sirve el frontend estático y toda la API, leyendo/escribiendo en **Cloudflare D1**. No hay servidor propio, ni Node, ni Laravel, ni MySQL — todo vive en la capa gratuita de Cloudflare.
 
-- **Frontend + proxy** → un **Cloudflare Worker** en `https://scenesbeats.mgarciap.workers.dev` (`client/worker.js` + `client/wrangler.toml`). Sirve el build de React y reenvía `/api/`, `/socket.io/` y `/laravel-api/` al backend.
-- **Backend** (Node + Laravel + MySQL, vía Docker Compose) → una VM de **Oracle Cloud**, sin dominio, solo con IP pública. Nunca la visita un navegador directamente — solo el Worker.
+## 1. Secretos del Worker (Settings → Variables and Secrets, marcados como "Secret")
 
-Al pasar todo por el Worker, el navegador ve **un único origen** (`scenesbeats.mgarciap.workers.dev`), así que no hace falta CORS de verdad ni trucos de cookies cross-site — es el mismo patrón "same-origin" del plan original, solo que el Worker hace de Nginx de borde en vez de un servidor propio.
-
-Ficheros reales a crear (nunca se commitean, todos están en `.gitignore`):
-
-| Fichero | A partir de | Usado por |
+| Variable | Dónde se saca | Obligatoria |
 |---|---|---|
-| `server/.env` | `server/.env.example` | Desarrollo local del servidor Node |
-| `server/.env.production` | `server/.env.production.example` | `docker-compose.prod.yml` en Oracle Cloud (servicio `api-node`) |
-| `laravel-api/.env` | `laravel-api/.env.example` | Desarrollo local de Laravel |
-| `laravel-api/.env.production` | `laravel-api/.env.production.example` | `docker-compose.prod.yml` en Oracle Cloud (servicio `api-laravel`) |
-| `.env` (raíz) | `.env.example` | `docker-compose.prod.yml` en Oracle Cloud (sustitución de `${FRONTEND_URL}`, etc.) |
+| `WORKER_SESSION_SECRET` | Generada tú mismo: `openssl rand -hex 32` | Sí — identifica al usuario logueado (cookie `app_session`) |
+| `SPOTIFY_CLIENT_ID` | [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) → crea una app | Sí — login con Spotify (flujo PKCE, **no** hace falta el Client Secret) |
+| `TMDB_API_KEY` | [TMDB → Settings → API](https://www.themoviedb.org/settings/api) | Sí — búsqueda y detalle de películas |
+| `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Sí — recomendaciones IA |
+| `GROQ_API_KEY` | [Groq Console](https://console.groq.com/keys) | No — solo se usa como respaldo si Gemini falla; si no la pones, simplemente no hay ese respaldo |
 
-El único fichero que SÍ hay que editar y sí se commitea es `client/wrangler.toml` (no lleva secretos, solo la IP pública de Oracle).
+**Importante sobre Spotify**: añade `https://<tu-worker>.workers.dev/api/auth/spotify/callback` como redirect URI en el dashboard de Spotify. Si la app sigue en "Development Mode", solo funciona para ~25 usuarios en la allowlist — pide "Extended Quota Mode" para que cualquiera pueda entrar (tarda unos días en aprobarse).
 
-## 1. Credenciales que TÚ tienes que obtener
+## 2. Base de datos D1
 
-| Variable | Dónde se saca | Usada en |
-|---|---|---|
-| `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) → crear una app | `server/.env.production` |
-| `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | `server/.env.production` |
-| `TMDB_API_KEY` | [TMDB → Settings → API](https://www.themoviedb.org/settings/api) | `server/.env.production` |
-| `DB_PASSWORD` (y `DB_ROOT_PASSWORD`) | Inventada por ti, una contraseña fuerte | `.env` raíz (Oracle Cloud) |
-| `APP_KEY` | Generada con `php artisan key:generate --show` | `laravel-api/.env.production` |
-| `APP_SESSION_SECRET` | Generada con `openssl rand -hex 32` — **el mismo valor exacto** en los dos ficheros | `server/.env.production` y `laravel-api/.env.production` |
-| IP pública de la VM de Oracle | La ves al crear la instancia en el panel de Oracle Cloud | `client/wrangler.toml` (`ORACLE_HOST`) |
+```bash
+cd client
+npx wrangler d1 create scenesbeats-db
+```
 
-**Importante sobre Spotify**: si la app sigue en "Development Mode" en el dashboard, solo funcionará para ~25 usuarios que añadas a mano a la allowlist. Para producción real hay que pedir "Extended Quota Mode" — puede tardar días, pídelo cuanto antes. El redirect URI a añadir es `https://scenesbeats.mgarciap.workers.dev/api/auth/spotify/callback`.
+Copia el `database_id` que te devuelve y pégalo en `client/wrangler.toml` (ya tiene el bloque `[[d1_databases]]` listo, solo falta ese ID). Luego aplica las migraciones:
 
-## 2. Un único origen público, un único valor a propagar
+```bash
+npx wrangler d1 migrations apply scenesbeats-db --remote
+```
 
-Todo gira en torno a **`FRONTEND_URL=https://scenesbeats.mgarciap.workers.dev`** (la URL del Worker). Se usa en tres sitios, siempre con el mismo valor:
+## 3. Variables del cliente (opcional, solo local)
 
-| Dónde | Para qué |
-|---|---|
-| `.env` raíz (Oracle) | `docker-compose.prod.yml` lo reparte a `api-node` y `api-laravel` |
-| `server/.env.production` | Redirecciones tras login, `FRONTEND_URL` de `cors()`/Socket.IO |
-| `laravel-api/.env.production` | `APP_URL`, `FRONTEND_URL` (CORS, aunque al ser same-origin vía Worker es más una red de seguridad que un requisito estricto) |
-
-Y **`client/wrangler.toml`** tiene la única variable que apunta hacia el otro lado (frontend → backend): `ORACLE_HOST`, la IP pública de la VM.
-
-## 3. Valores que puedes dejar tal cual
-
-Todo lo relacionado con la topología interna de Docker en Oracle Cloud (`DB_HOST=db`, `LARAVEL_API_URL=http://nginx/laravel-api/api`, `DB_CONNECTION=mysql`, etc.) ya viene fijado en `docker-compose.prod.yml`. Nginx en Oracle no necesita certificado ni configuración HTTPS — solo lo alcanza el Worker por HTTP simple.
+`client/.env` (copiado de `client/.env.example`) solo necesita `VITE_GIPHY_API_KEY` (opcional, para el selector de GIFs del chat) — todo lo demás se resuelve solo, sin variables de entorno, porque el propio Worker sirve tanto el frontend como la API desde el mismo origen.
 
 ## 4. Checklist antes de desplegar
 
-- [ ] Instancia de Oracle Cloud creada, con IP pública anotada.
-- [ ] Puerto 80 abierto en la Security List de la VCN **y** en el firewall del sistema (`iptables`) — ver `DEPLOYMENT.md`.
-- [ ] `client/wrangler.toml` → `ORACLE_HOST` relleno con esa IP.
-- [ ] App de Spotify creada, con el redirect URI `https://scenesbeats.mgarciap.workers.dev/api/auth/spotify/callback` añadido.
-- [ ] Solicitud de Extended Quota Mode enviada a Spotify (si aplica).
-- [ ] API key de TMDB y de Gemini obtenidas.
-- [ ] Contraseña de MySQL decidida.
-- [ ] `APP_KEY` de Laravel generada.
-- [ ] `APP_SESSION_SECRET` generado y copiado igual en `server/.env.production` y `laravel-api/.env.production`.
-- [ ] `.env`, `server/.env.production` y `laravel-api/.env.production` creados en la VM de Oracle (nunca en git).
+- [ ] `npx wrangler d1 create scenesbeats-db` hecho, `database_id` copiado en `client/wrangler.toml`.
+- [ ] `npx wrangler d1 migrations apply scenesbeats-db --remote` ejecutado.
+- [ ] `WORKER_SESSION_SECRET` generado y puesto como Secret.
+- [ ] App de Spotify creada, redirect URI añadido, Client ID puesto como Secret.
+- [ ] API keys de TMDB y Gemini puestas como Secrets.
+- [ ] (Opcional) API key de Groq como Secret, si quieres el respaldo cuando Gemini falle.
 
-Ver `DEPLOYMENT.md` para los pasos completos de despliegue.
+Ver `DEPLOYMENT.md` para los pasos completos, en orden.
