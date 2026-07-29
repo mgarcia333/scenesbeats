@@ -240,7 +240,9 @@ export function registerAuthRoutes(router) {
         : await createUser(env, { name, email, google_id, avatar: avatar || null });
     }
 
-    return json({ status: 'success', user: sanitizeUser(user) });
+    const headers = new Headers();
+    await setAppSessionCookie(headers, user.id, env);
+    return json({ status: 'success', user: sanitizeUser(user) }, { headers });
   });
 
   router.post('/api/auth/sync-letterboxd', async (request, env) => {
