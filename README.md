@@ -1,373 +1,189 @@
 # 🎬 ScenesBeats
 
-<div align="center">
+Red social para gente que le da igual de importancia al cine que a la música: conecta tu Spotify y tu Letterboxd, y la app cruza ambos mundos para recomendarte, chatea con amigos, crea listas colaborativas de pelis/canciones, y descubre qué está escuchando cada uno ahora mismo.
 
-[![Platform](https://img.shields.io/badge/Platform-ScenesBeats-FF6B6B?style=for-the-badge)](https://scenesbeats.com)
-[![Live](https://img.shields.io/badge/Live-scenesbeats.com-4ECDC4?style=for-the-badge)](https://scenesbeats.com)
-[![License](https://img.shields.io/badge/License-Proprietary-2C3E50?style=for-the-badge)](#licencia)
-
-**La plataforma social definitiva para entusiastas del cine y la música**
-
-[Español](#español) · [English](#english)
+**Arquitectura actual: un único Cloudflare Worker, sin servidor propio.** No hay VM, no hay Docker en producción, no hay Node/Laravel/MySQL — todo vive en la capa gratuita de Cloudflare (Worker + D1). Este documento explica cómo funciona todo de verdad, no cómo funcionaba antes de la migración.
 
 ---
 
-<a name="español"></a>
-
-# 📋 Descripción General
-
-ScenesBeats es una plataforma social de alto rendimiento diseñada para aficionados del cine y la música. Combina interacciones en tiempo real, gestión colaborativa de medios y motores de recomendación impulsados por IA para crear una experiencia social única alrededor del entretenimiento.
-
-**🌐 Producción:** [https://scenesbeats.com](https://scenesbeats.com)
-
----
-
-## 🏗️ Arquitectura Técnica
-
-El sistema sigue una arquitectura moderna inspirada en microservicios, diseñada para escalabilidad y respuesta en tiempo real:
+## 1. Arquitectura
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         CLIENTE (React 19)                         │
-│   Chat en tiempo real · Explorador de medios · Listas colaborativas│
-└─────────────────────────────────────┬───────────────────────────────┘
-                                      │ HTTPS / WebSocket
-┌─────────────────────────────────────┴───────────────────────────────┐
-│                        NGINX (Reverse Proxy)                        │
-│                    SSL Termination · Load Balancing                │
-└──────┬────────────────────────┬────────────────────────┬───────────┘
-       │                        │                        │
-       ▼                        ▼                        ▼
-┌──────────────┐      ┌─────────────────┐      ┌───────────────────┐
-│  Laravel 11  │      │   Node.js 20+   │      │  Google Gemini AI │
-│   (REST API) │◄────►│ (WebSocket/IO)  │◄────►│  (Recomendaciones)│
-└──────────────┘      └─────────────────┘      └───────────────────┘
-       │                        │
-       ▼                        ▼
-┌──────────────┐      ┌─────────────────┐
-│   MySQL 8.0  │      │   Redis / Cache │
-└──────────────┘      └─────────────────┘
+Navegador (React 19 + Vite)
+        │
+        │  https://scenesbeats.mgarciap.workers.dev
+        ▼
+┌───────────────────────────────────────────────────┐
+│         Cloudflare Worker (client/worker.js)       │
+│                                                     │
+│  · Sirve el build estático de React (ASSETS)       │
+│  · Despacha /api/* a las rutas en                  │
+│    client/src/worker/ (itty-router)                │
+└───────────────┬─────────────────────────┬─────────┘
+                │                         │
+                ▼                         ▼
+        Cloudflare D1                APIs externas
+   (SQLite gestionado,            Spotify · TMDB · Groq
+    client/migrations/)            Letterboxd (RSS)
 ```
 
-### 1. API REST (Laravel 11)
+Un único proceso hace de frontend estático **y** de API completa. No hay CORS que configurar (todo es el mismo origen), no hay servidor que se caiga a las 3 de la mañana, no hay factura de VPS.
 
-| Aspecto | Detalle |
-|---------|---------|
-| **Rol** | Lógica de negocio central, persistencia de datos, autenticación |
-| **Tecnología** | PHP 8.2+, Laravel 11, MySQL 8.0 |
-| **Responsabilidades** | Perfiles de usuario, grafos sociales (amistades), CRUD de listas, gestión transaccional, broadcasting en tiempo real |
+### 1.1 Por qué así
 
-### 2. Capa de Tiempo Real (Node.js)
-
-| Aspecto | Detalle |
-|---------|---------|
-| **Rol** | Gestión de estado, sincronización Spotify, broadcasting WebSocket |
-| **Tecnología** | Node.js 20+, Express, Socket.io, Redis |
-| **Responsabilidades** | Conexiones WebSocket persistentes, motor de broadcast interno, monitoreo de reproducción Spotify, procesamiento de recomendaciones IA |
-
-### 3. Motor de Inteligencia (Google Gemini AI)
-
-| Aspecto | Detalle |
-|---------|---------|
-| **Rol** | Análisis de datos avanzado para recomendaciones personalizadas |
-| **Tecnología** | Google Generative AI (Gemini 2.5 Flash) |
-| **Funcionalidad** | Análisis de gustos musicales e historial cinematográfico, generación de recomendaciones híbridas con rationales en lenguaje natural |
-
-### 4. Interfaz de Cliente (React)
-
-| Aspecto | Detalle |
-|---------|---------|
-| **Rol** | Experiencia interactiva con diseño de alta fidelidad |
-| **Tecnología** | React 19, Vite, Tailwind CSS, TypeScript |
-| **Componentes clave** | Chat y feed comunitario, exploradores dinámicos (TMDB/Spotify), gestión colaborativa de listas, sistema de notificaciones toast |
+El proyecto empezó como una arquitectura de microservicios más clásica (React + Node/Express/Socket.io + Laravel/MySQL, todo detrás de un VPS con Nginx). Esa versión sigue siendo válida como patrón, pero se abandonó por dos motivos concretos: la burocracia de mantener un servidor propio (parches, capacidad, certificados) y, sobre todo, que **Oracle Cloud (la opción gratuita que se intentó primero) no tenía capacidad disponible** para crear ninguna instancia, ni siquiera la más pequeña, tras muchos intentos en distintas franjas horarias. La migración a "todo Cloudflare" elimina esa dependencia por completo.
 
 ---
 
-## ✨ Características Principales
+## 2. Cómo funciona cada pieza
 
-### 🌟 Ecosistema Social en Tiempo Real
+### 2.1 Autenticación — tres caminos, un único resultado
 
-- **Mensajería instantánea** - Chat peer-to-peer con capacidades de compartir medios
-- **Feed de actividad** - Actualizaciones en vivo de actividades de amigos (favoritos añadidos, listas creadas, recomendaciones generadas)
-- **Seguimiento de presencia** - Indicadores globales de estado online/offline
-- **Notificaciones inteligentes** - Sistema toast no bloqueante para solicitudes de amistad y triggers sociales
+Todos los caminos de login acaban emitiendo la misma cookie: **`app_session`**, httpOnly, firmada con HMAC-SHA256 (Web Crypto, `client/src/worker/session.js`) usando el secreto `WORKER_SESSION_SECRET`. Esa cookie es lo único que el backend necesita para saber quién eres en cualquier ruta protegida (`requireUser()` en `auth.js`, el equivalente directo de un middleware de auth).
 
-### 📚 Gestión Colaborativa de Medios
+- **Spotify (principal)** — flujo *Authorization Code + PKCE*, pensado para apps sin backend confidencial. El Worker genera un `code_verifier`/`code_challenge`, redirige a Spotify, y en el callback intercambia el código **sin Client Secret** (por eso solo hace falta `SPOTIFY_CLIENT_ID` como secreto, nunca el Client Secret). De paso, también monta la sesión de Spotify propiamente dicha (cookies `spotify_access_token`/`spotify_refresh_token`) para las llamadas a la API de Spotify.
+- **Google** — login por popup (`@react-oauth/google`, flujo implícito, sin redirect). El navegador pide el perfil a Google directamente y se lo manda al Worker (`POST /api/auth/sync-google`), que crea/vincula el usuario y firma la cookie `app_session`.
+- **Email + contraseña** — hash con **PBKDF2** (Web Crypto, `client/src/worker/password.js`) en vez de bcrypt, porque Workers no trae bcrypt nativo. 100.000 iteraciones, sal aleatoria por usuario.
 
-- **Listas compartidas** - Invita amigos para colaborar en colecciones de películas o música en tiempo real
-- **"Magic Complete" con IA** - Sugiere automáticamente medios para completar una lista basándose en su tema actual
-- **Exportación a Spotify** - Convierte listas de música curadas en playlists nativas de Spotify
+El frontend además guarda una copia del usuario en `localStorage` (`AuthContext.jsx`) para no perder la sesión visualmente entre recargas — pero la fuente de verdad para cualquier acción que toque datos es siempre la cookie `app_session` en el servidor, nunca el `localStorage`.
 
-### 🔗 Integraciones con Terceros
+### 2.2 Autorización — nadie puede tocar lo que no es suyo
 
-| Servicio | Integración |
-|----------|-------------|
-| **Spotify** | Estado de reproducción en tiempo real e interacción con bibliotecas de usuario |
-| **TMDB** | Obtención de metadatos completos para películas y series |
-| **Letterboxd** | Integración de historial de visualización y estadísticas de usuario |
+Cada ruta que modifica datos comprueba propiedad explícitamente antes de actuar: borrar un favorito, editar una lista, aceptar una amistad, mandar un mensaje de chat... todo se resuelve contra el `user.id` que sale de la cookie firmada, **nunca** de un `user_id` que mande el propio cliente en el body o la query (eso sería un IDOR — cualquiera podría actuar en nombre de otro cambiando un número). Este es el patrón que se repite en los ~9 módulos de rutas bajo `client/src/worker/routes/`.
 
----
+Las lecturas pensadas como públicas (perfil de usuario, feed de actividad de la comunidad, una lista compartible por link, el historial de un chat) se quedan abiertas a propósito — es contenido social, no privado.
 
-## 🛠️ Stack Tecnológico
+### 2.3 Datos — Cloudflare D1 (SQLite)
 
-### Frontend
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react)
-![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite)
-![Tailwind](https://.shields.io/badge/Tailwind_CSS-38B2AC?style=flat-square&logo=tailwind-css)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript)
+Esquema completo en `client/migrations/0001_init.sql`. Tablas: `users`, `favorites`, `media_lists`, `media_list_items`, `media_list_collaborators`, `friendships`, `activities`, `chat_messages`, `recommendation_histories`, `now_playing`. Sin ORM — consultas SQL directas vía `env.DB.prepare(...).bind(...).all()/.first()/.run()`, con los `JOIN` necesarios resueltos a mano (con cuidado de no usar `SELECT *` en un `JOIN` con columnas que colisionan, como `id` en `users`+`friendships`).
 
-### Backend
-![Laravel](https://img.shields.io/badge/Laravel-11-FF2D20?style=flat-square&logo=laravel)
-![Node.js](https://img.shields.io/badge/Node.js-20-339933?style=flat-square&logo=node.js)
-![Socket.io](https://img.shields.io/badge/Socket.io-010101?style=flat-square&logo=socket.io)
+### 2.4 Tiempo real — sondeo, no WebSockets
 
-### Infraestructura
-![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql)
-![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis)
-![Nginx](https://img.shields.io/badge/Nginx-009639?style=flat-square&logo=nginx)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker)
+No hay Socket.io ni conexiones persistentes (un Worker no puede mantener una — no hay proceso vivo entre peticiones). Lo que antes era empuje instantáneo ahora es sondeo periódico desde el navegador, con un hook compartido (`client/src/hooks/usePolling.js`):
 
-### IA
-![Google Gemini](https://img.shields.io/badge/Gemini_AI-4285F4?style=flat-square&logo=google)
+| Función | Antes (Socket.io) | Ahora | Intervalo |
+|---|---|---|---|
+| Mensajes de chat | evento `new_msg` | `GET /api/chat/:room` en bucle | ~4s |
+| Feed de comunidad / solicitudes de amistad | eventos `new_activity`, `friend_request`, `friend_accepted` | `GET /api/activities` + `GET /api/friendships/pending` | ~20s |
+| Colaboración en listas | evento `list_updated` | `GET /api/lists/:id` en bucle mientras la vista está abierta | ~10s |
+| "Qué está escuchando un amigo ahora" | el servidor sondeaba Spotify por todos y emitía | cada navegador activo se auto-reporta (`POST /api/spotify/now-playing/ping`) y los demás leen (`GET /api/users/:id/now-playing`) | ~15s |
+| Presencia online/offline | evento `user_status` | aproximado por `users.last_seen_at` (se actualiza en cada request autenticada); "online" = visto hace menos de 2 min | — |
+| Indicador "escribiendo…" | evento `typing_status` | **eliminado** — es la única función sin un reemplazo razonable sin una conexión persistente (habría hecho falta Durable Objects, plan de pago) | — |
+
+### 2.5 Recomendaciones con IA — Groq (Llama 3.3 70B)
+
+`client/src/worker/ai.js` llama a la API de Groq (compatible con el formato de OpenAI, modo `json_object`) para generar recomendaciones. El *prompt engineering* real vive en `client/src/worker/routes/recommendations.js` — cuatro modos distintos (película desde música, música desde películas, híbrido, y "completar lista"), cada uno con su propio prompt cuidadosamente construido para evitar recomendar algo que el usuario ya tiene en favoritos (lista negra explícita en el prompt) y para no recomendar personas en vez de obras. El resultado se enriquece después con datos reales de TMDB (póster, sinopsis) y Spotify (metadatos de la canción).
+
+### 2.6 Letterboxd
+
+Sin API oficial — se parsea el feed RSS público (`https://letterboxd.com/<usuario>/rss/`) con un parser por regex hecho a medida (`client/src/worker/routes/movie.js`), no con una librería XML (evita depender de algo no garantizado en el runtime de Workers). Decodifica entidades HTML básicas y extrae título, año, nota, fecha de visionado y póster.
 
 ---
 
-## 🚀 Despliegue
+## 3. Stack técnico
 
-### Desarrollo Local
+| Capa | Tecnología |
+|---|---|
+| Frontend | React 19, Vite 7, Tailwind CSS 3, react-router-dom 7, i18next (ES/EN/CA) |
+| Backend | Cloudflare Workers (JS/ESM), itty-router 5 |
+| Base de datos | Cloudflare D1 (SQLite gestionado) |
+| Auth | Spotify OAuth2 + PKCE, Google OAuth (popup), email/contraseña (PBKDF2) |
+| IA | Groq (Llama 3.3 70B Versatile) |
+| Datos de cine | TMDB, Letterboxd (RSS) |
+| Datos de música | Spotify Web API |
+| Despliegue | Wrangler, Cloudflare Workers Builds (CI conectado a git) |
 
-```bash
-# Clonar repositorio
-git clone https://github.com/mgarcia333/scenesbeats.git
-cd scenesbeats
-
-# Instalar dependencias
-npm run install:all
-
-# Configurar variables de entorno
-# Editar .env en client/, server/, y laravel-api/
-
-# Iniciar servicios
-docker-compose up -d --build
-
-# Acceder a la aplicación
-# Frontend: http://localhost:5173
-# API Laravel: http://localhost:8000
-# Servidor Node: http://localhost:3001
-```
-
-### Producción
-
-#### Requisitos del Servidor
-- Ubuntu 20.04+ / Debian 11+
-- Docker Engine 24.0+
-- Docker Compose 2.20+
-- 4GB RAM mínimo (8GB recomendado)
-- 2 vCPU mínimo
-
-#### Configuración de Producción
-
-1. **Certificado SSL** (Let's Encrypt):
-```bash
-sudo certbot --nginx -d scenesbeats.com -d www.scenesbeats.com
-```
-
-2. **Variables de entorno de producción**:
-```bash
-# laravel-api/.env
-APP_ENV=production
-APP_DEBUG=false
-DB_HOST=production_mysql
-REDIS_HOST=production_redis
-
-# server/.env
-NODE_ENV=production
-WS_PORT=3001
-
-# client/.env
-VITE_API_URL=https://api.scenesbeats.com
-VITE_WS_URL=wss://scenesbeats.com
-```
-
-3. **Despliegue con Docker**:
-```bash
-docker-compose -f docker-compose.prod.yml up -d --build
-```
-
-#### Stack de Producción
-- **Servidor Web**: Nginx (Reverse Proxy y SSL Termination)
-- **Base de datos**: MySQL 8.0 dedicado de alto rendimiento
-- **Gestión de Procesos**: PM2 (Node.js) + PHP-FPM
-- **CI/CD**: Pipeline automatizado para etapas de producción
-- **Monitoreo**: Logs centralizados con rotation
+Nada de Docker, Nginx, PM2, Redis, MySQL, PHP ni Node como servidor persistente en producción — todo eso pertenece a una versión anterior del proyecto y ya no existe en el repo.
 
 ---
 
-## 🔧 Mantenimiento y Testing
-
-La plataforma incluye un conjunto de tests para garantizar estabilidad:
-
-```bash
-# Ejecutar todos los tests desde raíz
-npm test
-
-# Tests específicos
-npm run test --prefix client      # Vitest (React)
-npm run test --prefix server      # Jest (Node.js)
-php artisan test                 # PHPUnit (Laravel)
-```
-
----
-
-## 📊 API Reference
-
-### Endpoints Principales
-
-| Método | Endpoint | Descripción |
-|--------|----------|-------------|
-| `POST` | `/api/auth/login` | Autenticación de usuario |
-| `POST` | `/api/auth/register` | Registro de nuevo usuario |
-| `GET` | `/api/user/profile` | Obtener perfil de usuario |
-| `GET` | `/api/media/movies` | Buscar películas (TMDB) |
-| `GET` | `/api/media/tracks` | Buscar tracks (Spotify) |
-| `POST` | `/api/lists` | Crear lista colaborativa |
-| `GET` | `/api/recommendations` | Obtener recomendaciones IA |
-| `GET` | `/api/feed` | Feed de actividad social |
-
-### WebSocket Events
-
-| Evento | Descripción |
-|--------|-------------|
-| `connection` | Nueva conexión de cliente |
-| `message` | Mensaje de chat |
-| `presence` | Cambio de estado online/offline |
-| `activity` | Actualización de actividad social |
-| `recommendation` | Nueva recomendación generada |
-
----
-
-## 🔐 Seguridad
-
-- **Autenticación**: JWT tokens con refresh tokens
-- **Cifrado**: TLS 1.3 para todas las conexiones
-- **CSRF Protection**: Tokens válidos en todos los formularios
-- **Rate Limiting**: Protección contra ataques de fuerza bruta
-- **Input Validation**: Sanitización de todos los inputs de usuario
-- **SQL Injection Prevention**: Eloquent ORM con prepared statements
-
----
-
-## 📈 Rendimiento
-
-- **Tiempo de respuesta API**: < 100ms (p95)
-- **Latencia WebSocket**: < 50ms
-- **Caché**: Redis para sesiones y datos frecuentes
-- **CDN**: Assets estáticos servidos desde CDN
-- **Optimización de imágenes**: WebP con fallbacks
-
----
-
-## 🆘 Troubleshooting
-
-### Problemas Comunes
-
-#### Error de conexión WebSocket
-```bash
-# Verificar que el servicio Node está corriendo
-pm2 status
-# Reiniciar si es necesario
-pm2 restart server
-```
-
-#### Problemas de base de datos
-```bash
-# Verificar conectividad
-php artisan migrate:status
-# Reconstruir si es necesario
-php artisan migrate:fresh --seed
-```
-
-#### Memoria insuficiente
-```bash
-# Aumentar límite de memoria PHP
-php -d memory_limit=512M artisan optimize
-```
-
----
-
-## 📄 Licencia
-
-Copyright © 2026 ScenesBeats. Todos los derechos reservados.
-
-Esta es una aplicación propietaria. El código fuente y los activos son propiedad de ScenesBeats. Para términos de licencia detallados, contacta con el equipo de desarrollo.
-
----
-
-## 👥 Equipo de Desarrollo
-
-- **Desarrollo Principal**: [Moisés Garcia](https://github.com/mgarcia333)
-- **Infraestructura**: Docker, Nginx, Cloudflare
-- **IA**: Google Gemini API Integration
-
----
-
-## 📞 Contacto
-
-- **Sitio Web**: [https://scenesbeats.com](https://scenesbeats.com)
-- **GitHub**: [https://github.com/mgarcia333/scenesbeats](https://github.com/mgarcia333/scenesbeats)
-- **Email**: dev@scenesbeats.com
-
----
-
-<div align="center">
-
-*Construido con ❤️ para la comunidad de cine y música*
-
-</div>
-
----
-
-<a name="english"></a>
-
-# English Version
-
-## Overview
-
-ScenesBeats is a high-performance social media platform designed for cinema and music enthusiasts. It combines real-time interactions, collaborative media management, and AI-driven recommendation engines to create a unique social entertainment experience.
-
-**🌐 Production:** [https://scenesbeats.com](https://scenesbeats.com)
-
-## Technical Stack
-
-- **Frontend**: React 19, Vite, Tailwind CSS, TypeScript
-- **Backend API**: Laravel 11 (PHP 8.2+)
-- **Real-time**: Node.js 20+, Socket.io
-- **Database**: MySQL 8.0, Redis
-- **AI Engine**: Google Gemini 2.5 Flash
-- **Infrastructure**: Docker, Nginx, PM2
-
-## Quick Start
+## 4. Desarrollo local
 
 ```bash
 git clone https://github.com/mgarcia333/scenesbeats.git
 cd scenesbeats
 npm run install:all
-docker-compose up -d --build
 ```
 
-## Features
+Dos terminales:
 
-- Real-time chat and activity feed
-- Collaborative media lists (movies & music)
-- AI-powered recommendations
-- Spotify & TMDB integration
-- Letterboxd synchronization
-- "Magic Complete" AI assistant
+```bash
+# Terminal 1 — el Worker completo (API + D1 simulado en disco, sin tocar producción)
+cd client && npm run dev:worker
 
-## License
+# Terminal 2 — Vite (proxya /api/* al Worker de arriba)
+npm run dev --prefix client
+```
 
-Copyright © 2026 ScenesBeats. All rights reserved.
+Abre `http://localhost:5171`. `wrangler dev --local` emula D1 sin necesitar el `database_id` real ni credenciales de producción — perfecto para trastear sin miedo.
 
 ---
 
-*Last updated: April 2026*
+## 5. Despliegue a producción
+
+Ver **[`ENV_SETUP.md`](./ENV_SETUP.md)** para la lista exacta de credenciales necesarias, y **[`DEPLOYMENT.md`](./DEPLOYMENT.md)** para el runbook paso a paso (crear la base de datos D1, poner los secretos, configurar Spotify/Google, desplegar).
+
+Resumen de secretos que hacen falta en el Worker (`wrangler secret put <NOMBRE>`):
+
+| Secreto | Para qué |
+|---|---|
+| `WORKER_SESSION_SECRET` | Firma la cookie `app_session` |
+| `SPOTIFY_CLIENT_ID` | Login con Spotify (PKCE, sin Client Secret) |
+| `TMDB_API_KEY` | Búsqueda y detalle de películas |
+| `GROQ_API_KEY` | Recomendaciones con IA |
+
+---
+
+## 6. Referencia de la API
+
+Todas las rutas cuelgan de `/api/*` y viven en `client/src/worker/routes/` (una ruta = un fichero por dominio, igual que un controlador). Listado por categoría — el detalle exacto de parámetros está en el propio código, que es corto y legible:
+
+| Categoría | Rutas | Fichero |
+|---|---|---|
+| Auth | `/auth/spotify(/connect\|/callback)`, `/auth/me`, `/auth/spotify/status`, `/auth/logout`, `/auth/register`, `/auth/login`, `/auth/sync-google`, `/auth/sync-letterboxd` | `auth.js` |
+| Favoritos | `GET/POST /favorites`, `DELETE /favorites/:id` | `routes/favorites.js` |
+| Listas | `GET/POST /lists`, `GET/PUT/DELETE /lists/:id`, `POST/DELETE /lists/:id/items(/:itemId)`, `POST/DELETE /lists/:id/collaborators` | `routes/lists.js` |
+| Amistades | `GET /friendships`, `GET /friendships/pending`, `POST /friendships`, `PUT/DELETE /friendships/:id` | `routes/friendships.js` |
+| Actividad | `GET/POST /activities`, `GET /users/:id/activities` | `routes/activities.js` |
+| Chat | `GET/POST /chat/:room_id` | `routes/chat.js` |
+| Historial de recomendaciones | `GET/POST /recommendations/history` | `routes/recommendationHistory.js` |
+| Usuarios | `GET /users/search`, `GET /users/suggestions`, `GET /users/:id`, `GET /users/:id/friends` | `routes/users.js` |
+| Spotify | `top/:type`, `recently-played`, `audio-features`, `recommendations`, `search(-artists/-tracks/-albums)`, `track/:id`, `currently-playing`, `playlist` | `routes/spotify.js` |
+| Películas / Letterboxd | `movie/search(-people)`, `movie/letterboxd/:username`, `movie/:id` | `routes/movie.js` |
+| Now playing | `POST /spotify/now-playing/ping`, `GET /users/:id/now-playing` | `routes/nowPlaying.js` |
+| Recomendaciones IA | `POST /recommendation/generate`, `GET /recommendation/trending`, `GET /recommendation/initial-data`, `POST /recommendation/generate-from-list`, `POST /recommendation/complete-list` | `routes/recommendations.js` |
+
+---
+
+## 7. Seguridad
+
+- **Sin servidor propio expuesto** — solo existe el Worker de Cloudflare; no hay puertos, ni SSH, ni parches de sistema operativo que mantener.
+- **Cookies httpOnly** para toda la identidad (Spotify + `app_session`) — inaccesibles desde JavaScript, mitiga XSS robando sesión.
+- **Autorización por propiedad real** en cada ruta mutable, no solo autenticación (ver 2.2).
+- **Sin contraseñas en texto plano** — PBKDF2 con sal aleatoria, 100k iteraciones.
+- **Secretos nunca en el repo** — todos viven en el almacén de secretos de Cloudflare (`wrangler secret put`), fuera del control de versiones.
+- **CSP implícita simplificada** — al ser todo el mismo origen, no hay CORS abierto hacia ningún dominio externo salvo las llamadas server-to-server explícitas (Spotify, TMDB, Groq, Letterboxd), que nunca exponen sus claves al navegador.
+
+---
+
+## 8. Limitaciones conocidas (aceptadas conscientemente)
+
+- El chat y el feed tienen unos segundos de retraso (sondeo, no push) — aceptable para esta escala, revisar si algún día hace falta menos latencia (implicaría Durable Objects y plan de pago de Workers).
+- No hay indicador de "escribiendo…" en el chat.
+- La presencia online/offline es una aproximación (últimos 2 minutos de actividad), no un estado exacto en tiempo real.
+- Groq es el único proveedor de IA — si tiene una caída, las recomendaciones fallan con un mensaje claro (no hay proveedor de respaldo configurado ahora mismo, aunque el código está preparado para añadir uno si hiciera falta).
+
+---
+
+## 9. Tests
+
+```bash
+npm run test --prefix client   # Vitest
+npm run lint --prefix client   # ESLint
+```
+
+---
+
+## Licencia
+
+Copyright © 2026 ScenesBeats. Proyecto propietario.
